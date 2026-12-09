@@ -24,6 +24,10 @@ type DecodeMXLAssessmentOptions struct {
 	// violations or is incomplete, with err == nil and DecodeMXLResult.Accepted
 	// false. Operational failures still return an error and no package.
 	Lenient bool
+	// SourceValues fills DecodeMXLResult.SourceValues with the exact numeric
+	// values of the package's selected document, read by its conversion. It
+	// does not change what is accepted or returned.
+	SourceValues bool
 }
 
 // DecodeMXLResult preserves the bundles of validation line 2 (SourceLine, the
@@ -42,6 +46,13 @@ type DecodeMXLResult struct {
 	// Accepted reports that conversion succeeded, the source bundle was
 	// satisfied and the model assessment was accepted.
 	Accepted bool
+	// SourceValues holds the exact numeric values of the selected document
+	// (RootFiles[0]) when DecodeMXLAssessmentOptions.SourceValues asks for
+	// them. Conversion reads them, so they are nil when it does not run: in
+	// the strict mode after line 2 rejects the archive. They are returned
+	// after a failed conversion or a model-line rejection too. Owner links
+	// are set only with a returned Package.
+	SourceValues *SourceValues
 }
 
 // DecodeMXLAssessed is scenario 2, strict loading of an MXL archive. It reads
@@ -186,7 +197,43 @@ func DecodeMXLAssessed(ctx context.Context, reader io.Reader, options DecodeMXLA
 	}
 	// The model comes from the same DTD infoset the source stage assessed.
 	limits.infoset = account
-	pkg, convErr := decodeMXLPackageContext(ctx, bytes.NewReader(data), limits)
+	var pkg *MXLPackage
+	var convErr error
+	if options.SourceValues {
+		values, valuesErr := newSourceValueRecorder(account, "", "")
+		if valuesErr != nil {
+			return result, valuesErr
+		}
+		defer values.release()
+		limits.values = values
+		// Runs before the release: it reads the outcome of the whole call.
+		defer func() {
+			if values.next == 0 {
+				return
+			}
+			var document Document
+			var entries map[string]bool
+			if pkg != nil {
+				document = pkg.Document
+				entries = map[string]bool{}
+				values.out.RootFiles = append([]MXLRootFile(nil), pkg.RootFiles...)
+				entries[values.out.Entry] = true
+				for _, resource := range pkg.Resources {
+					entries[resource.Path] = true
+				}
+			}
+			var valuesErr error
+			result.SourceValues, valuesErr = values.finish(document, err == nil && result.Package != nil, convErr == nil)
+			if result.SourceValues != nil {
+				values.resolveLinks(entries)
+			}
+			if valuesErr != nil {
+				err = errors.Join(err, valuesErr)
+				result.Package, result.Accepted = nil, false
+			}
+		}()
+	}
+	pkg, convErr = decodeMXLPackageContext(ctx, bytes.NewReader(data), limits)
 	releaseData()
 	if convErr != nil {
 		state := validation.ConversionFailed

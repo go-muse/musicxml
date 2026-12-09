@@ -73,6 +73,11 @@ The acceptance sequence is:
   model violation, incomplete required assessment, conversion failure, operation
   failure or close failure.
 
+On request (`DecodeAssessmentOptions.SourceValues`), `SourceValues` adds the
+exact numeric values of the source, read from the same parse, with their source
+and model places; it changes none of the four outputs. See
+[exact source values](../../API.md#exact-source-values).
+
 A source value the model cannot hold unchanged, such as an exact positive
 decimal that would underflow to zero in a `float64` field, is rejected in the
 source by the representability rule (`MX40-SOURCE-REPRESENTABLE-*`), so the

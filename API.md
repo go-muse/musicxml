@@ -484,7 +484,9 @@ are written without exponent notation, but the model still uses `float64`
 precision. Integers must fit their generated Go type. Exact arbitrary-precision
 XSD numbers are outside the model's representational range: strict loading
 rejects a value the model cannot hold unchanged (see
-[Model representability](#model-representability)). Ordinary decoding reads an
+[Model representability](#model-representability)), and the assessed loaders
+can return the exact source numbers next to the model (see
+[Exact source values](#exact-source-values)). Ordinary decoding reads an
 empty decimal element or attribute as 0.
 
 A field whose schema type is the built-in `xs:positiveInteger`,
@@ -815,7 +817,8 @@ and the report names the value's path. The failure rejects the document like
 a violation, with a `*ValidationError` cause (`ErrInvalidDocument`). An integer
 beyond its Go type also makes conversion fail, so `DecodeResult.Conversion`
 reports it as unrepresentable. Union and list values are held as strings and
-are not checked.
+are not checked. The exact values themselves, in both modes, are available
+through [exact source values](#exact-source-values).
 
 Model-category failures are not part of `Report.Counts`: `Report.ModelFailures`
 counts them, and `validation.ResourceFailureSummary.ModelFailures` keeps that
@@ -1727,6 +1730,99 @@ example, passes the XSD-only preview and legacy `Validate`, but fails either loc
 profile. The mandatory assessed loaders also withhold that otherwise converted
 document, through line 3.
 These existing profiles introduce no DTD stripping, fetching, trust or ignore-DTD option.
+
+### Exact source values
+
+The generated model holds decimals as `float64` and integers in fixed-width Go
+types. `DecodeAssessmentOptions.SourceValues` and
+`DecodeMXLAssessmentOptions.SourceValues` ask the assessed loaders for the
+exact numbers of the source as well: `DecodeResult.SourceValues` and
+`DecodeMXLResult.SourceValues`, a `*SourceValues`. Without the option both are
+nil, and with it the call accepts, rejects and returns exactly what it would
+without it; only the buffered-bytes budget it needs grows.
+
+The values are read from the same parse that builds the model. For XML that is
+the one parse that line 2 and conversion share; for MXL it is the conversion of
+the selected document. There is no second read of the input and no
+Encode→parse.
+
+`SourceValues.Values` lists, in document order, every decimal and integer
+attribute and element text of the document that a numeric field of the model
+holds, including a number in a repeated choice (`key-alter`). Values the model
+already holds as text, such as unions, lists and strings, are not listed. Each
+`SourceValue` has:
+
+- `Lexical`, the text with XML whitespace trimmed, and `Value`, the exact
+  number as a `validation.Decimal` or `validation.Integer` (`Kind`). `Value` is
+  unknown when the text is not an XSD numeral of that kind, or has more than
+  `SourceValueMaxDigits` digits, and the `Reason` says which.
+- `Origin`: written, or supplied by the DTD as an attribute default
+  (`SourceValueDTDDefault`, with a nil `Location.Position`).
+- `Model`, what the model field holds compared with `Value`:
+
+  | `Model` | Meaning |
+  | --- | --- |
+  | `exact` | The field holds the value unchanged. |
+  | `rounded` | The `float64` field holds a different number: more than 17 significant digits, as in `1.00000000000000000001`, or an underflow to 0. |
+  | `out-of-range` | Beyond the field's Go type, such as an `xs:positiveInteger` beyond `uint64` or a decimal beyond `float64`. Conversion fails. |
+  | `substituted` | The field holds a number the text does not denote: the 0 read from empty text, or what is read from `1e3` or `NaN`. |
+  | `not-converted` | There is no converted model to compare with. |
+  | `unlinked` | No field holds this occurrence alone: a later element of the same name replaced or merged into it. |
+
+- the place in the source: `Location` (path in the syntax of validation
+  findings, and the byte offset, line and column of the attribute name or start
+  tag), `Node` (the element's ordinal in document order, which is its node ID in
+  the XML `SourceLine` report), `Attribute`, and `Part` and `Measure`, the
+  1-based places of the enclosing part and measure among their siblings.
+  These do not use `measure@number`, which can repeat. Both partwise and
+  timewise scores are read as written; the library never converts one into the
+  other.
+- the place in the model: `Owner`, a pointer to the generated struct in the
+  returned document (such as a `*Note`), `Field`, its Go field name, and
+  `ModelPath`, the field's path in the syntax of `Compare`. `Owner` is set only
+  when a document is returned.
+
+`Lookup(owner, field)` answers by model occurrence: for a pointer into the
+returned document and a numeric Go field name, it reports whether the value was
+written (`SourcePresenceWritten`), supplied by the DTD
+(`SourcePresenceDTDDefault`), omitted with an XSD default in effect
+(`SourcePresenceSchemaDefault`, the value of the field's `Effective` method), or
+omitted with no default (`SourcePresenceAbsent`), with the exact value in
+effect. When this cannot be established, it reports `SourcePresenceUnknown`
+with a reason: the owner is not a struct of this document (a copy is not), the
+field is not numeric, the source was not read to its end, the owner merges
+several source elements, or the document's DTD names an external subset that
+was not read (`DTDDefaultsKnown` is false), which may default an omitted
+attribute.
+
+For MXL, `Entry` is the archive path of the selected document, and `RootFiles`
+lists the package's rootfiles in container order; values come from
+`RootFiles[0]` only. `Links` lists every `xlink:href` of a link, part-link,
+opus, opus-link or score element with its state: a file of the package
+(`archive-entry`, with `Target` and `Fragment`), a package path with no file
+(`missing`), an absolute URI (`external`), not a URI or leaving the package
+(`invalid`), or, in an XML document, a relative reference with no package to
+resolve it in (`unresolved`). Nothing is fetched and no resolver is called.
+
+Loss is never silent. In the strict mode a value the model rounds or cannot
+hold rejects the document (see [Model representability](#model-representability)),
+and the XML loader still returns `SourceValues`, where that value has its
+exact number, its `Model` state and the same `Node` and path as the finding.
+The lenient mode returns the document with the same `Model` states. An MXL
+archive that line 2 rejects in the strict mode is not converted, so its
+`SourceValues` is nil and the `SourceLine` finding names the value; with the
+lenient mode, or after a failed conversion or model-line rejection, it is
+returned. `Encode` writes what the model holds, so a rounded value is lost from
+an encoded copy; only the `SourceValues` of the original read keep it.
+
+The caller owns the result. Nothing changes it after the call returns, so it
+may be read, including through `Lookup`, from several goroutines. `Owner`
+pointers keep the returned document alive. Editing the document does not update
+the values, which describe it as converted. Building them is charged to the
+call's account: the storage is
+charged to `MaxBufferedBytes` while the call runs and released when it returns.
+A budget that suffices without the option can fail with a
+`*validation.ResourceError` with it.
 
 ### Selected internal-DTD source profile
 

@@ -38,6 +38,10 @@ type DecodeAssessmentOptions struct {
 	// dictionary import failure and invalid configuration. The model is
 	// assessed even after source findings, so both reports are complete.
 	Lenient bool
+	// SourceValues fills DecodeResult.SourceValues with the exact numeric
+	// values of the source, read from the same parse that builds the model.
+	// It does not change what is accepted or returned.
+	SourceValues bool
 }
 
 // DecodeResult preserves the reports of validation line 2 (SourceLine, the
@@ -59,6 +63,13 @@ type DecodeResult struct {
 	// non-nil exactly when Accepted. In the lenient mode Document is also
 	// returned when Accepted is false.
 	Accepted bool
+	// SourceValues holds the exact numeric values of the source when
+	// DecodeAssessmentOptions.SourceValues asks for them; nil otherwise or
+	// when the source could not be opened. It is returned with every result
+	// that read the source, including a rejection or a failed conversion, so
+	// a value the model rounds or cannot hold is still visible. Owner links
+	// are set only with a returned Document.
+	SourceValues *SourceValues
 }
 
 // ConversionError preserves a model-mapping failure independently of source
@@ -176,7 +187,7 @@ func DecodeAssessed(ctx context.Context, reader io.Reader, options DecodeAssessm
 		}
 		assessment.Assessment.Dictionaries = nil
 	}
-	return decodeValidated(ctx, reader, options.Decode, assessment, options.Lenient)
+	return decodeValidatedValues(ctx, reader, options.Decode, assessment, options.Lenient, options.SourceValues)
 }
 
 // decodeAssessedRun preserves the single source/parser owner for both the
@@ -205,6 +216,10 @@ func decodeAssessedRun(ctx context.Context, run *sourceAssessmentRun, loadModel 
 		conversionNode = modelTokens.last.node
 	} else {
 		result.Conversion.State = validation.ConversionConverted
+	}
+	var converted Document
+	if mapErr == nil {
+		converted = document
 	}
 	// Never ask the failed reflection decoder to resume. Only the independent,
 	// authoritative source owner can safely continue after UnmarshalXML unwinds.
@@ -263,6 +278,14 @@ func decodeAssessedRun(ctx context.Context, run *sourceAssessmentRun, loadModel 
 	}
 	cleanupErr := modelTokens.close()
 	err = errors.Join(err, cleanupErr)
+	if values := run.source.values; values != nil {
+		var valuesErr error
+		result.SourceValues, valuesErr = values.finish(converted, err == nil, run.source.eof && run.source.failure == nil)
+		if result.SourceValues != nil {
+			values.resolveLinks(nil)
+		}
+		err = errors.Join(err, valuesErr)
+	}
 	if err == nil {
 		result.Document = document
 		result.Accepted = accepted

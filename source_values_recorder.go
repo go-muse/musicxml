@@ -347,11 +347,11 @@ func (r *sourceValueRecorder) setPackage(entry string, rootFiles []MXLRootFile, 
 			r.out.RootFiles[i].MediaType = &mediaType
 		}
 	}
+	// A directory entry never matches: a reference to a directory is
+	// invalid before entries are consulted.
 	r.entries = make(map[string]bool, len(files))
 	for name := range files {
-		if !strings.HasSuffix(name, "/") {
-			r.entries[name] = true
-		}
+		r.entries[name] = true
 	}
 	return nil
 }
@@ -865,10 +865,9 @@ func (r *sourceValueRecorder) modelState(value *SourceValue, record sourceValueR
 	}
 	switch field.Kind() {
 	case reflect.Float32, reflect.Float64:
+		// A numeral the decoder reads as NaN or an infinity is no XSD
+		// decimal, or fails conversion: f is finite here.
 		f := field.Float()
-		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return ModelValueSubstituted
-		}
 		held, _ := xsd.ParseDecimal(strconv.FormatFloat(f, 'f', -1, field.Type().Bits()))
 		if held.Compare(record.decimal) == 0 {
 			return ModelValueExact

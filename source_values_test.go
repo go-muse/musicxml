@@ -323,6 +323,15 @@ func TestSourceValuesSubstitutedNumbers(t *testing.T) {
 			t.Fatalf("%q: %+v", tc.text, value)
 		}
 	}
+	padded, err := decodeSourceValues(t, sourceValuesScore(`<measure number="1" width=" 12.5 "><attributes><divisions>1</divisions></attributes>`+sourceValuesNote("\n\t 2 \r\n")+`</measure>`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, lexical := range map[string]string{"/score-partwise/part/measure/@width": "12.5", "/score-partwise/part/measure/note/duration": "2"} {
+		if value := sourceValueAt(t, padded.SourceValues, path); value.Lexical != lexical || value.Model != ModelValueExact {
+			t.Fatalf("%s: %q %s", path, value.Lexical, value.Model)
+		}
+	}
 	result, err := decodeSourceValues(t, sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions><staves></staves></attributes></measure>`), true)
 	if err != nil {
 		t.Fatal(err)
@@ -881,6 +890,54 @@ func TestSourceValuesIncompleteSource(t *testing.T) {
 	}
 }
 
+// Input after the root element is not read as complete either.
+func TestSourceValuesTrailingInput(t *testing.T) {
+	document := sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes></measure>`) + `<extra/>`
+	result, err := DecodeAssessed(context.Background(), strings.NewReader(document), DecodeAssessmentOptions{Lenient: true, SourceValues: true})
+	if err == nil || result.SourceValues == nil || result.SourceValues.Complete || len(result.SourceValues.Values) != 1 {
+		t.Fatalf("err=%v values=%+v", err, result.SourceValues)
+	}
+}
+
+// A numeral's parse is admitted before it runs: the recorder needs room for
+// the work on a numeral, not only for what it keeps.
+func TestSourceValuesAdmitTheParse(t *testing.T) {
+	numeral := "0." + strings.Repeat("7", 60000)
+	record := func(limit int64) (int64, error) {
+		account, err := validation.NewBudgetAccount(validation.Budgets{MaxBufferedBytes: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorder, err := newSourceValueRecorder(account, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer recorder.release()
+		for _, local := range []string{"score-partwise", "part"} {
+			if err := recorder.observe(xml.StartElement{Name: xml.Name{Local: local}}, sourceXMLTokenMeta{}, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := recorder.retained
+		measure := xml.StartElement{Name: xml.Name{Local: "measure"}, Attr: []xml.Attr{{Name: xml.Name{Local: "width"}, Value: numeral}}}
+		err = recorder.observe(measure, sourceXMLTokenMeta{Attributes: make([]sourceXMLAttribute, 1)}, false)
+		return recorder.retained - before, err
+	}
+	kept, err := record(1 << 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Room for what the value keeps, with the parent's other charges, is
+	// not room for its parse.
+	var resource *validation.ResourceError
+	if _, err := record(kept + 4096); !errors.As(err, &resource) {
+		t.Fatalf("kept %d: %v", kept, err)
+	}
+	if _, err := record(kept + 12*int64(len(numeral))); err != nil {
+		t.Fatalf("with room for the parse: %v", err)
+	}
+}
+
 type failingReader struct{}
 
 func (failingReader) Read([]byte) (int, error) { return 0, errors.New("disk failure") }
@@ -1129,6 +1186,23 @@ func TestSourceValuesReplacedAndMergedElements(t *testing.T) {
 	if got := values.Lookup(note.Pitch, "Octave"); got.Presence != SourcePresenceUnknown || got.Reason != SourceFieldAmbiguous {
 		t.Fatalf("Lookup merged pitch %+v", got)
 	}
+
+	// Below a merged struct everything is merged: two sound elements make one
+	// Sound whose first midi-instrument is the first sound's.
+	result, err = decodeSourceValues(t, sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes><direction><direction-type><words>w</words></direction-type>`+
+		`<sound><midi-instrument id="P1"><volume>10</volume></midi-instrument></sound><sound><midi-instrument id="P1"><volume>20</volume></midi-instrument></sound></direction></measure>`), true)
+	if err != nil || result.Document == nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/score-partwise/part/measure/direction/sound/midi-instrument/volume", "/score-partwise/part/measure/direction/sound[2]/midi-instrument/volume"} {
+		if volume := sourceValueAt(t, result.SourceValues, path); volume.Model != ModelValueUnlinked || volume.Owner != nil {
+			t.Fatalf("%s: %+v", path, volume)
+		}
+	}
+	sound := result.Document.(*ScorePartwise).Part[0].Measure[0].Content[1].Direction.Sound
+	if got := result.SourceValues.Lookup(sound.Content[0].MIDIInstrument, "Volume"); got.Reason != SourceFieldAmbiguous {
+		t.Fatalf("Lookup below a merged struct %+v", got)
+	}
 }
 
 // A numeral longer than SourceValueMaxDigits keeps its text; its exact value
@@ -1226,12 +1300,10 @@ func TestSourceValuesNameMapCharge(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		names := make([]xml.Name, n)
-		for i := range names {
-			names[i] = xml.Name{Local: "k" + strconv.Itoa(i)}
-		}
+		// The names are made after the baseline: the map keeps them.
 		before, charged := liveHeap(), recorder.retained
-		for _, name := range names {
+		for i := range n {
+			name := xml.Name{Local: "k" + strconv.Itoa(i)}
 			if err := recorder.observe(xml.StartElement{Name: name}, sourceXMLTokenMeta{}, false); err != nil {
 				t.Fatal(err)
 			}
@@ -1239,7 +1311,6 @@ func TestSourceValuesNameMapCharge(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		names = nil
 		heap := liveHeap() - before
 		runtime.KeepAlive(recorder)
 		if charge := recorder.retained - charged; heap > charge {

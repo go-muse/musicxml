@@ -186,13 +186,15 @@ const (
 	// SourceFieldOwnerUnknown: the owner is not a struct of the document
 	// these values were read with, or no returned document holds it.
 	SourceFieldOwnerUnknown validation.Code = "owner-not-in-document"
-	// SourceFieldIncomplete: the source was not read to its end.
-	SourceFieldIncomplete validation.Code = "source-incomplete"
 	// SourceFieldDTDUnread: the document's DTD names an external subset that
 	// was not read, so an omitted attribute may have a default.
 	SourceFieldDTDUnread validation.Code = "dtd-defaults-unread"
-	// SourceFieldAmbiguous: the owner merges several source elements.
+	// SourceFieldAmbiguous: the owner merges several source elements, as
+	// the one Pitch of a note with two pitch elements does.
 	SourceFieldAmbiguous validation.Code = "owner-ambiguous"
+	// SourceFieldValuesEdited: SourceValues.Values was reordered or
+	// shortened, so the value Lookup would return is not where it was.
+	SourceFieldValuesEdited validation.Code = "values-edited"
 )
 
 // SourceField is the source state of one numeric field of one model struct.
@@ -223,12 +225,12 @@ type SourceValues struct {
 	// Entry is the archive path of the document in an MXL package, and
 	// RootFiles are the package's rootfile entries in container order:
 	// RootFiles[0] names this document, the one MXL loading selects. Both
-	// are empty for XML, and RootFiles is nil when the package was not
-	// converted.
+	// are empty for XML, and when the archive could not be opened.
 	Entry     string
 	RootFiles []MXLRootFile
 	// Values lists every numeric value in document order: the attributes of
-	// an element in source order, then its text.
+	// an element in source order, then its text. Lookup returns its entries:
+	// sort or filter a copy, not Values itself.
 	Values []SourceValue
 	// Links lists the XLink references in document order.
 	Links []SourceLink
@@ -285,15 +287,15 @@ func (v *SourceValues) Lookup(owner any, field string) SourceField {
 		return unknown(SourceFieldAmbiguous)
 	}
 	if index, ok := v.fields[sourceFieldKey{element, target}]; ok {
+		if int(index) >= len(v.Values) || v.Values[index].Owner != owner || v.Values[index].Field != field {
+			return unknown(SourceFieldValuesEdited)
+		}
 		found := &v.Values[index]
 		presence := SourcePresenceWritten
 		if found.Origin == SourceValueDTDDefault {
 			presence = SourcePresenceDTDDefault
 		}
 		return SourceField{Presence: presence, Value: found, Effective: found.Value}
-	}
-	if !v.Complete {
-		return unknown(SourceFieldIncomplete)
 	}
 	if target.attribute && !v.DTDDefaultsKnown {
 		return unknown(SourceFieldDTDUnread)

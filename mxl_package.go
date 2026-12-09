@@ -318,9 +318,6 @@ func (a *openedMXL) decodeDocument(
 
 	var document Document
 	if limits.infoset != nil {
-		if limits.values != nil {
-			limits.values.out.Entry = a.rootFile.FullPath
-		}
 		document, err = decodeInfosetDocument(ctx, bytes.NewReader(documentData), limits)
 	} else {
 		document, err = DecodeContext(
@@ -365,6 +362,11 @@ func decodeMXLPackageContext(
 		return nil, err
 	}
 
+	if limits.values != nil {
+		if err := limits.values.setPackage(archive.rootFile.FullPath, rootFiles, archive.entries); err != nil {
+			return nil, err
+		}
+	}
 	document, err := archive.decodeDocument(ctx, limits)
 	if err != nil {
 		return nil, err

@@ -1,6 +1,8 @@
 package musicxml
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"math"
@@ -276,13 +278,15 @@ type sourceValueRecorder struct {
 	account    *validation.Account
 	retained   int64
 	documentID string
-	out        *SourceValues
-	tree       []sourceValueElement
-	records    []sourceValueRecord
-	links      []sourceLinkRecord
-	stack      []*sourceValueFrame
-	next       validation.NodeID
-	ended      bool
+	// entries are the files of the MXL package; nil for XML.
+	entries map[string]bool
+	out     *SourceValues
+	tree    []sourceValueElement
+	records []sourceValueRecord
+	links   []sourceLinkRecord
+	stack   []*sourceValueFrame
+	next    validation.NodeID
+	ended   bool
 }
 
 func newSourceValueRecorder(account *validation.Account, documentID, entry string) (*sourceValueRecorder, error) {
@@ -321,6 +325,35 @@ func sourceValuesGrow[T any](r *sourceValueRecorder, s []T) ([]T, error) {
 	copy(next, s)
 	r.uncharge(int64(cap(s)) * size)
 	return next, nil
+}
+
+// setPackage records the MXL package the selected document comes from: its
+// path, the rootfiles, copied, and the archive's files, which links resolve
+// against.
+func (r *sourceValueRecorder) setPackage(entry string, rootFiles []MXLRootFile, files map[string]*zip.File) error {
+	size := int64(128 + len(entry) + 96*len(files))
+	for _, rootFile := range rootFiles {
+		size += int64(96 + len(rootFile.FullPath))
+	}
+	if err := r.charge(size); err != nil {
+		return err
+	}
+	r.out.Entry = entry
+	r.out.RootFiles = make([]MXLRootFile, len(rootFiles))
+	for i, rootFile := range rootFiles {
+		r.out.RootFiles[i].FullPath = rootFile.FullPath
+		if rootFile.MediaType != nil {
+			mediaType := *rootFile.MediaType
+			r.out.RootFiles[i].MediaType = &mediaType
+		}
+	}
+	r.entries = make(map[string]bool, len(files))
+	for name := range files {
+		if !strings.HasSuffix(name, "/") {
+			r.entries[name] = true
+		}
+	}
+	return nil
 }
 
 // release returns every charge. The caller keeps the values.
@@ -386,7 +419,7 @@ func (r *sourceValueRecorder) observe(token xml.Token, meta sourceXMLTokenMeta, 
 		}
 		frame := r.stack[len(r.stack)-1]
 		if frame.collect != nil {
-			if err := r.value(frame.owner, frame.collect, string(frame.text), SourceValueWritten, frame.path, frame.position, frame.node, validation.QName{}, frame.modelPath); err != nil {
+			if err := r.value(frame.owner, frame.collect, "", frame.text, SourceValueWritten, frame.path, frame.position, frame.node, validation.QName{}, frame.modelPath); err != nil {
 				return err
 			}
 			if len(r.stack) > 1 && frame.element < 0 {
@@ -435,7 +468,9 @@ func (r *sourceValueRecorder) open(value xml.StartElement, meta sourceXMLTokenMe
 			parent.names = map[validation.QName]int{}
 		}
 		if _, seen := parent.names[name]; !seen {
-			if err := r.chargeFrame(parent, int64(64+len(name.Space)+len(name.Local))); err != nil {
+			// A map slot of a QName key, with growth, and the token's name
+			// strings, which the key keeps.
+			if err := r.chargeFrame(parent, int64(160+2*(len(name.Space)+len(name.Local)))); err != nil {
 				return err
 			}
 		}
@@ -483,7 +518,9 @@ func (r *sourceValueRecorder) open(value xml.StartElement, meta sourceXMLTokenMe
 			continue
 		}
 		origin := SourceValueWritten
-		if attrMeta.Origin != nil && !attrMeta.Origin.Specified {
+		if attrMeta.Origin != nil && attrMeta.Origin.Kind == sourceOriginDefault {
+			// Not an attribute of entity replacement text, which is
+			// written but has no position either.
 			origin = SourceValueDTDDefault
 		}
 		position := sourceValuePosition(attrMeta.NameSpan.Start, attrMeta.Origin)
@@ -491,7 +528,7 @@ func (r *sourceValueRecorder) open(value xml.StartElement, meta sourceXMLTokenMe
 		case attr.Name.Space == "":
 			if field := element.attributes[attr.Name.Local]; field != nil {
 				attrName := validation.QName{Local: attr.Name.Local}
-				if err := r.value(frame.element, field, attr.Value, origin, frame.path+"/@"+attr.Name.Local, position, frame.node, attrName, frame.modelPath+"/@"+attr.Name.Local); err != nil {
+				if err := r.value(frame.element, field, attr.Value, nil, origin, frame.path+"/@"+attr.Name.Local, position, frame.node, attrName, frame.modelPath+"/@"+attr.Name.Local); err != nil {
 					return err
 				}
 			}
@@ -583,17 +620,34 @@ func (r *sourceValueRecorder) openChild(parent, frame *sourceValueFrame, child *
 	return nil
 }
 
-func (r *sourceValueRecorder) value(element int32, field *sourceValueField, text string, origin SourceValueOrigin, path string, position *validation.SourcePosition, node validation.NodeID, attribute validation.QName, modelPath string) error {
-	// The record's digit views share the clone that Lexical keeps, so the
-	// text the value was read from is not retained.
-	lexical := strings.Clone(strings.Trim(text, xmlWhitespace))
+func (r *sourceValueRecorder) value(element int32, field *sourceValueField, text string, textBytes []byte, origin SourceValueOrigin, path string, position *validation.SourcePosition, node validation.NodeID, attribute validation.QName, modelPath string) error {
+	// Element text comes as bytes, an attribute as a string; either is
+	// trimmed in place and copied once, after its bound is admitted: the
+	// copies of path, model path and lexical form, and the exact number with
+	// the big-number work that makes it. The record's digit views share the
+	// lexical copy.
+	trimmedBytes := bytes.Trim(textBytes, xmlWhitespace)
+	trimmed := strings.Trim(text, xmlWhitespace)
+	length := len(trimmed) + len(trimmedBytes)
+	bound := int64(384 + 2*(len(path)+len(modelPath)) + 10*length)
+	if err := r.charge(bound); err != nil {
+		return err
+	}
+	lexical := strings.Clone(trimmed)
+	if textBytes != nil {
+		lexical = string(trimmedBytes)
+	}
 	exact, record := sourceExactValue(field.kind, lexical)
 	record.element, record.field = element, field
 	// The struct is in the charged array; its strings, position and exact
 	// number are not. Twice their lengths covers allocation size classes.
 	size := int64(128+2*(len(path)+len(lexical)+len(modelPath))) + exact.Value.Decimal.ByteSize() + exact.Value.Integer.ByteSize()
-	if err := r.charge(size); err != nil {
-		return err
+	if size > bound {
+		if err := r.charge(size - bound); err != nil {
+			return err
+		}
+	} else {
+		r.uncharge(bound - size)
 	}
 	var err error
 	if r.out.Values, err = sourceValuesGrow(r, r.out.Values); err != nil {
@@ -754,7 +808,11 @@ func (r *sourceValueRecorder) resolve(document Document) ([]reflect.Value, error
 		var value reflect.Value
 		if element.parent < 0 {
 			value = root.Elem()
-		} else if parent := resolved[element.parent]; parent.IsValid() && !element.ambiguous {
+		} else if parent := resolved[element.parent]; parent.IsValid() {
+			// Below a merged struct everything is merged too.
+			if r.tree[element.parent].ambiguous {
+				r.tree[i].ambiguous = true
+			}
 			value = sourceValueChildValue(parent, element)
 		}
 		if value.IsValid() && value.Type() == element.typ.typ {
@@ -792,7 +850,7 @@ func (r *sourceValueRecorder) modelState(value *SourceValue, record sourceValueR
 		}
 		return ModelValueNotConverted
 	}
-	if record.superseded || record.element < 0 || !resolved[record.element].IsValid() {
+	if record.superseded || record.element < 0 || !resolved[record.element].IsValid() || r.tree[record.element].ambiguous {
 		return ModelValueUnlinked
 	}
 	field := resolved[record.element].FieldByIndex(record.field.index)
@@ -864,7 +922,8 @@ func sourceDecimalText(decimal xsd.Decimal) string {
 
 // resolveLinks sets each link's state. entries holds the package's files;
 // nil for XML, which has no package.
-func (r *sourceValueRecorder) resolveLinks(entries map[string]bool) {
+func (r *sourceValueRecorder) resolveLinks() {
+	entries := r.entries
 	for i := range r.out.Links {
 		link := &r.out.Links[i]
 		if entries == nil {

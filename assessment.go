@@ -282,7 +282,7 @@ func decodeAssessedRun(ctx context.Context, run *sourceAssessmentRun, loadModel 
 		var valuesErr error
 		result.SourceValues, valuesErr = values.finish(converted, err == nil, run.source.eof && run.source.failure == nil)
 		if result.SourceValues != nil {
-			values.resolveLinks(nil)
+			values.resolveLinks()
 		}
 		err = errors.Join(err, valuesErr)
 	}

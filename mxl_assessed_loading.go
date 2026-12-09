@@ -208,24 +208,14 @@ func DecodeMXLAssessed(ctx context.Context, reader io.Reader, options DecodeMXLA
 		limits.values = values
 		// Runs before the release: it reads the outcome of the whole call.
 		defer func() {
-			if values.next == 0 {
-				return
-			}
 			var document Document
-			var entries map[string]bool
 			if pkg != nil {
 				document = pkg.Document
-				entries = map[string]bool{}
-				values.out.RootFiles = append([]MXLRootFile(nil), pkg.RootFiles...)
-				entries[values.out.Entry] = true
-				for _, resource := range pkg.Resources {
-					entries[resource.Path] = true
-				}
 			}
 			var valuesErr error
 			result.SourceValues, valuesErr = values.finish(document, err == nil && result.Package != nil, convErr == nil)
 			if result.SourceValues != nil {
-				values.resolveLinks(entries)
+				values.resolveLinks()
 			}
 			if valuesErr != nil {
 				err = errors.Join(err, valuesErr)

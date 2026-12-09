@@ -1790,14 +1790,15 @@ written (`SourcePresenceWritten`), supplied by the DTD
 omitted with no default (`SourcePresenceAbsent`), with the exact value in
 effect. When this cannot be established, it reports `SourcePresenceUnknown`
 with a reason: the owner is not a struct of this document (a copy is not), the
-field is not numeric, the source was not read to its end, the owner merges
-several source elements, or the document's DTD names an external subset that
-was not read (`DTDDefaultsKnown` is false), which may default an omitted
-attribute.
+field is not numeric, the owner merges several source elements (a note with two
+`pitch` elements has one `Pitch`), `Values` was reordered or shortened (sort a
+copy), or the document's DTD names an external subset that was not read
+(`DTDDefaultsKnown` is false), which may default an omitted attribute.
 
 For MXL, `Entry` is the archive path of the selected document, and `RootFiles`
 lists the package's rootfiles in container order; values come from
-`RootFiles[0]` only. `Links` lists every `xlink:href` of a link, part-link,
+`RootFiles[0]` only. Links are resolved against the archive's files, also when
+conversion fails. `Links` lists every `xlink:href` of a link, part-link,
 opus, opus-link or score element with its state: a file of the package
 (`archive-entry`, with `Target` and `Fragment`), a package path with no file
 (`missing`), an absolute URI (`external`), not a URI or leaving the package

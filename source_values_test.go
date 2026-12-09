@@ -214,7 +214,7 @@ func TestSourceValuesHoldWhatTheModelCannot(t *testing.T) {
 			if err == nil || mxl.Package != nil || mxl.SourceValues == nil || mxl.Conversion.State != validation.ConversionUnrepresentable {
 				t.Fatalf("MXL: err=%v values=%v", err, mxl.SourceValues != nil)
 			}
-			if value := sourceValueAt(t, mxl.SourceValues, tc.path); value.Model != ModelValueOutOfRange || value.Owner != nil || mxl.SourceValues.RootFiles != nil {
+			if value := sourceValueAt(t, mxl.SourceValues, tc.path); value.Model != ModelValueOutOfRange || value.Owner != nil || len(mxl.SourceValues.RootFiles) != 1 {
 				t.Fatalf("MXL value %+v", value)
 			}
 		})
@@ -1081,5 +1081,170 @@ func TestSourceValuesChargeCoversTheirHeap(t *testing.T) {
 		} else {
 			t.Logf("%s: %d heap bytes, %d charged", name, heap, charged)
 		}
+	}
+}
+
+// An attribute of entity replacement text is written, though it has no
+// position: only the DTD's defaults are DTD defaults.
+func TestSourceValuesEntityAttributeIsWritten(t *testing.T) {
+	document := `<!DOCTYPE score-partwise [<!ENTITY n "<note default-x='3'><rest/><duration>2</duration></note>">]>` +
+		sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes>&n;</measure>`)
+	result, err := decodeSourceValues(t, document, true)
+	if err != nil || result.Document == nil {
+		t.Fatal(err)
+	}
+	x := sourceValueAt(t, result.SourceValues, "/score-partwise/part/measure/note/@default-x")
+	if x.Origin != SourceValueWritten || x.Location.Position != nil || x.Model != ModelValueExact {
+		t.Fatalf("entity attribute %+v", x)
+	}
+	note := result.Document.(*ScorePartwise).Part[0].Measure[0].Content[1].Note
+	if got := result.SourceValues.Lookup(note, "DefaultX"); got.Presence != SourcePresenceWritten || got.Value != x {
+		t.Fatalf("Lookup %+v", got)
+	}
+}
+
+// Elements an invalid document repeats: a later single leaf replaces the
+// earlier one, and a repeated single struct merges into one struct, which
+// Lookup reports as ambiguous.
+func TestSourceValuesReplacedAndMergedElements(t *testing.T) {
+	result, err := decodeSourceValues(t, sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes>`+
+		`<note><pitch><step>C</step><octave>4</octave></pitch><pitch><step>D</step><octave>5</octave></pitch><duration>1</duration><duration>3</duration></note></measure>`), true)
+	if err != nil || result.Document == nil {
+		t.Fatal(err)
+	}
+	values := result.SourceValues
+	first, second := sourceValueAt(t, values, "/score-partwise/part/measure/note/duration"), sourceValueAt(t, values, "/score-partwise/part/measure/note/duration[2]")
+	note := result.Document.(*ScorePartwise).Part[0].Measure[0].Content[1].Note
+	if first.Model != ModelValueUnlinked || first.Owner != nil || first.ModelPath != "" || second.Model != ModelValueExact || second.Owner != note || *note.Duration != 3 {
+		t.Fatalf("durations %+v %+v", first, second)
+	}
+	if got := values.Lookup(note, "Duration"); got.Value != second {
+		t.Fatalf("Lookup duration %+v", got)
+	}
+	for _, path := range []string{"/score-partwise/part/measure/note/pitch/octave", "/score-partwise/part/measure/note/pitch[2]/octave"} {
+		if octave := sourceValueAt(t, values, path); octave.Model != ModelValueUnlinked || octave.Owner != nil {
+			t.Fatalf("%s: %+v", path, octave)
+		}
+	}
+	if got := values.Lookup(note.Pitch, "Octave"); got.Presence != SourcePresenceUnknown || got.Reason != SourceFieldAmbiguous {
+		t.Fatalf("Lookup merged pitch %+v", got)
+	}
+}
+
+// A numeral longer than SourceValueMaxDigits keeps its text; its exact value
+// is unknown.
+func TestSourceValuesTooLong(t *testing.T) {
+	numeral := "1." + strings.Repeat("1", SourceValueMaxDigits)
+	big := &SourceOptions{Budgets: validation.Budgets{MaxRuleSteps: 1 << 40, MaxBufferedBytes: 1 << 40}}
+	read := func(numeral string) (DecodeResult, error) {
+		return DecodeAssessed(context.Background(), strings.NewReader(sourceValuesScore(`<measure number="1" width="`+numeral+`"><attributes><divisions>1</divisions></attributes></measure>`)), DecodeAssessmentOptions{Lenient: true, SourceValues: true, Assessment: big})
+	}
+	result, err := read(numeral)
+	if err != nil {
+		t.Fatal(err)
+	}
+	width := sourceValueAt(t, result.SourceValues, "/score-partwise/part/measure/@width")
+	if width.Lexical != numeral || width.Value.State != validation.EvidenceUnknown || width.Value.Reason != SourceValueTooLong || width.Model != ModelValueRounded {
+		t.Fatalf("width %s %+v %s", width.Value.Reason, width.Value.State, width.Model)
+	}
+	shorter := "1." + strings.Repeat("1", SourceValueMaxDigits-1)
+	result, err = read(shorter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if width := sourceValueAt(t, result.SourceValues, "/score-partwise/part/measure/@width"); width.Value.State != validation.EvidenceKnown {
+		t.Fatalf("at the limit: %+v", width.Value)
+	}
+}
+
+// MXL values after a failed conversion: links still resolve against the
+// archive. The rootfiles are the values' own.
+func TestSourceValuesMXLAfterFailures(t *testing.T) {
+	xlink := `xmlns:xlink="http://www.w3.org/1999/xlink"`
+	score := sourceValuesScore(`<measure number="1"><link xlink:href="img.png" ` + xlink + `/><link xlink:href="none.png" ` + xlink + `/><attributes><divisions>1</divisions><staves>18446744073709551616</staves></attributes></measure>`)
+	archive := sourceValuesArchive(t, `<container><rootfiles><rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/></rootfiles></container>`,
+		map[string]string{"score.musicxml": score, "img.png": "png"})
+	result, err := DecodeMXLAssessed(context.Background(), bytes.NewReader(archive), DecodeMXLAssessmentOptions{Lenient: true, SourceValues: true})
+	if err == nil || result.Package != nil || result.SourceValues == nil {
+		t.Fatalf("err=%v", err)
+	}
+	links := result.SourceValues.Links
+	if len(links) != 2 || links[0].State != SourceLinkArchiveEntry || links[0].Target != "img.png" || links[1].State != SourceLinkMissing || links[1].Target != "none.png" || links[0].Owner != nil {
+		t.Fatalf("links %+v", links)
+	}
+
+	ok := sourceValuesArchive(t, `<container><rootfiles><rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/></rootfiles></container>`,
+		map[string]string{"score.musicxml": sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes></measure>`)})
+	result, err = DecodeMXLAssessed(context.Background(), bytes.NewReader(ok), DecodeMXLAssessmentOptions{SourceValues: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*result.Package.RootFiles[0].MediaType = "edited"
+	result.Package.RootFiles[0].FullPath = "edited"
+	if got := result.SourceValues.RootFiles[0]; *got.MediaType != "application/vnd.recordare.musicxml+xml" || got.FullPath != "score.musicxml" {
+		t.Fatalf("rootfiles shared with the package: %+v", got)
+	}
+}
+
+// Lookup returns entries of Values; after the caller reorders or shortens
+// them, it says so instead of returning another value.
+func TestSourceValuesLookupAfterEditedValues(t *testing.T) {
+	result, err := decodeSourceValues(t, sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes>`+sourceValuesNote("3")+`</measure>`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := result.Document.(*ScorePartwise).Part[0].Measure[0].Content[1].Note
+	values := result.SourceValues
+	values.Values[0], values.Values[len(values.Values)-1] = values.Values[len(values.Values)-1], values.Values[0]
+	if got := values.Lookup(note, "Duration"); got.Presence != SourcePresenceUnknown || got.Reason != SourceFieldValuesEdited {
+		t.Fatalf("reordered: %+v", got)
+	}
+	values.Values = values.Values[:1]
+	if got := values.Lookup(note, "Duration"); got.Reason != SourceFieldValuesEdited {
+		t.Fatalf("shortened: %+v", got)
+	}
+}
+
+// The names map of one parent, which grows with its distinct child names,
+// is charged at least the heap it holds.
+func TestSourceValuesNameMapCharge(t *testing.T) {
+	skipInShortTier(t)
+	if raceEnabled {
+		t.Skip("the race detector changes the heap")
+	}
+	account, err := validation.NewBudgetAccount(validation.Budgets{MaxBufferedBytes: 1 << 40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{1000, 50000, 120000} {
+		recorder, err := newSourceValueRecorder(account, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, local := range []string{"score-partwise", "foreign"} {
+			if err := recorder.observe(xml.StartElement{Name: xml.Name{Local: local}}, sourceXMLTokenMeta{}, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		names := make([]xml.Name, n)
+		for i := range names {
+			names[i] = xml.Name{Local: "k" + strconv.Itoa(i)}
+		}
+		before, charged := liveHeap(), recorder.retained
+		for _, name := range names {
+			if err := recorder.observe(xml.StartElement{Name: name}, sourceXMLTokenMeta{}, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := recorder.observe(xml.EndElement{Name: name}, sourceXMLTokenMeta{}, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		names = nil
+		heap := liveHeap() - before
+		runtime.KeepAlive(recorder)
+		if charge := recorder.retained - charged; heap > charge {
+			t.Errorf("%d names hold %d heap bytes, %d charged", n, heap, charge)
+		}
+		recorder.release()
 	}
 }

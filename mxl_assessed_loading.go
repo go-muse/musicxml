@@ -198,9 +198,7 @@ func DecodeMXLAssessed(ctx context.Context, reader io.Reader, options DecodeMXLA
 	// every failure before the archive counts as accepted.
 	var projectionFailures uint64
 	if !sourceAccepted && sourceErr == nil && options.SourceValues {
-		if failures, ok := bundleOnlyModelFailures(result.SourceLine); ok {
-			projectionFailures = failures
-		}
+		projectionFailures = bundleOnlyModelFailures(result.SourceLine)
 	}
 	if sourceErr != nil {
 		if options.Lenient || sourceAccepted {

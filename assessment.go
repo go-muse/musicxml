@@ -344,13 +344,14 @@ func reportOnlyModelFailures(report validation.Report) (uint64, bool) {
 }
 
 // bundleOnlyModelFailures is reportOnlyModelFailures for every report of a
-// complete bundle: the package report and each resource's.
-func bundleOnlyModelFailures(bundle validation.AssessmentBundle) (uint64, bool) {
+// complete bundle: the package report and each resource's. It returns 0
+// when another failure, or none, leaves the bundle unsatisfied.
+func bundleOnlyModelFailures(bundle validation.AssessmentBundle) uint64 {
 	if !bundle.EnumerationComplete() {
-		return 0, false
+		return 0
 	}
 	if _, failed := bundle.Failure(); failed {
-		return 0, false
+		return 0
 	}
 	var failures uint64
 	reports := []validation.Report{bundle.PackageReport()}
@@ -363,11 +364,11 @@ func bundleOnlyModelFailures(bundle validation.AssessmentBundle) (uint64, bool) 
 		}
 		n, ok := reportOnlyModelFailures(report)
 		if !ok {
-			return 0, false
+			return 0
 		}
 		failures += n
 	}
-	return failures, failures != 0
+	return failures
 }
 
 type sourceAssessmentConfig struct {

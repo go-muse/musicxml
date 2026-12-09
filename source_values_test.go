@@ -39,6 +39,13 @@ func decodeSourceValues(t *testing.T, document string, lenient bool) (DecodeResu
 	return result, err
 }
 
+// onlyProjection reports that err is the projection error alone, for
+// rounded values.
+func onlyProjection(err error, rounded int) bool {
+	projection, ok := err.(*ProjectionError)
+	return ok && projection.Rounded == rounded && errors.Is(err, ErrInexactProjection) && !errors.Is(err, ErrInvalidDocument)
+}
+
 // sourceValueAt returns the only value whose source path is path.
 func sourceValueAt(t *testing.T, values *SourceValues, path string) *SourceValue {
 	t.Helper()
@@ -95,15 +102,18 @@ func exactInteger(t *testing.T, text string) validation.Integer {
 // source values tell them apart, in both modes.
 func TestSourceValuesTellOneFromALongDecimal(t *testing.T) {
 	const path = "/score-partwise/part/measure/note/duration"
+	score := func(duration string) string {
+		return sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes>` + sourceValuesNote(duration) + `</measure>`)
+	}
 	read := func(duration string, lenient bool) (DecodeResult, error) {
-		return decodeSourceValues(t, sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes>`+sourceValuesNote(duration)+`</measure>`), lenient)
+		return decodeSourceValues(t, score(duration), lenient)
 	}
 	one, err := read("1", false)
 	if err != nil || !one.Accepted {
 		t.Fatalf("1: %v", err)
 	}
 	long, err := read("1.00000000000000000001", true)
-	if err != nil || long.Document == nil || long.Accepted {
+	if !onlyProjection(err, 1) || long.Document == nil || !long.Accepted {
 		t.Fatalf("lenient long: err=%v accepted=%v", err, long.Accepted)
 	}
 	if !Equal(one.Document, long.Document) {
@@ -130,14 +140,25 @@ func TestSourceValuesTellOneFromALongDecimal(t *testing.T) {
 		t.Fatalf("Lookup = %+v", got)
 	}
 
-	// Strict loading still rejects the value the model rounds, and keeps it.
+	// Strict loading accepts the valid source and reports the rounding of
+	// the model apart: the projection error, and the model failure that line
+	// 2 keeps beside a conformant source verdict.
 	strict, err := read("1.00000000000000000001", false)
-	if !errors.Is(err, ErrInvalidDocument) || strict.Document != nil {
-		t.Fatalf("strict: err=%v document=%v", err, strict.Document != nil)
+	if !onlyProjection(err, 1) || strict.Document == nil || !strict.Accepted || !strict.ModelLine.Satisfied() {
+		t.Fatalf("strict: err=%v document=%v accepted=%v", err, strict.Document != nil, strict.Accepted)
+	}
+	if line := strict.SourceLine; line.Conformance != validation.ConformanceConformant || line.ModelFailures != 1 || line.BlockingProblems != 1 || line.Satisfied() {
+		t.Fatalf("source line: conformance %s, model failures %d, blocking %d", line.Conformance, line.ModelFailures, line.BlockingProblems)
 	}
 	kept := sourceValueAt(t, strict.SourceValues, path)
-	if kept.Model != ModelValueRounded || kept.Owner != nil || !kept.Value.Value.Decimal.Equal(b.Value.Value.Decimal) {
+	if kept.Model != ModelValueRounded || kept.Owner != strict.Document.(*ScorePartwise).Part[0].Measure[0].Content[1].Note || !kept.Value.Value.Decimal.Equal(b.Value.Value.Decimal) {
 		t.Fatalf("strict value %+v", kept)
+	}
+	// Without SourceValues no exact value comes back, so strict loading
+	// rejects the document rather than return the rounded model.
+	plain, err := DecodeAssessed(context.Background(), strings.NewReader(score("1.00000000000000000001")), DecodeAssessmentOptions{})
+	if !errors.Is(err, ErrInvalidDocument) || errors.Is(err, ErrInexactProjection) || plain.Document != nil || plain.Accepted {
+		t.Fatalf("strict without values: err=%v", err)
 	}
 	// The value and the representability finding name the same element.
 	found := false
@@ -160,7 +181,7 @@ func TestSourceValuesHoldWhatTheModelCannot(t *testing.T) {
 	tiny := "0." + strings.Repeat("0", 400) + "1"
 	result, err := decodeSourceValues(t, sourceValuesScore(`<measure number="1" width="`+long+`"><attributes><divisions>1</divisions></attributes>`+
 		`<note default-x="`+tiny+`"><rest/><duration>1</duration></note></measure>`), true)
-	if err != nil || result.Document == nil {
+	if !onlyProjection(err, 2) || result.Document == nil {
 		t.Fatal(err)
 	}
 	width := sourceValueAt(t, result.SourceValues, "/score-partwise/part/measure/@width")
@@ -187,8 +208,11 @@ func TestSourceValuesHoldWhatTheModelCannot(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			for _, lenient := range []bool{false, true} {
 				result, err := decodeSourceValues(t, sourceValuesScore(`<measure number="1"><attributes>`+tc.attributes+`</attributes></measure>`), lenient)
+				// The source is valid; only its projection fails, and no
+				// document comes back.
 				var conversion *ConversionError
-				if !errors.As(err, &conversion) || conversion.State != validation.ConversionUnrepresentable || result.Document != nil {
+				if !errors.As(err, &conversion) || conversion.State != validation.ConversionUnrepresentable || result.Document != nil || result.Accepted ||
+					!errors.Is(err, ErrInexactProjection) || errors.Is(err, ErrInvalidDocument) || result.SourceLine.Conformance != validation.ConformanceConformant {
 					t.Fatalf("lenient=%v: err=%v", lenient, err)
 				}
 				value := sourceValueAt(t, result.SourceValues, tc.path)
@@ -208,14 +232,16 @@ func TestSourceValuesHoldWhatTheModelCannot(t *testing.T) {
 					t.Fatal("source not read to its end")
 				}
 			}
-			// MXL in the lenient mode converts, fails, and keeps the value.
+			// MXL loading, strict too, converts, fails, and keeps the value.
 			document := sourceValuesScore(`<measure number="1"><attributes>` + tc.attributes + `</attributes></measure>`)
-			mxl, err := DecodeMXLAssessed(context.Background(), bytes.NewReader(rawMXL(t, document)), DecodeMXLAssessmentOptions{Lenient: true, SourceValues: true})
-			if err == nil || mxl.Package != nil || mxl.SourceValues == nil || mxl.Conversion.State != validation.ConversionUnrepresentable {
-				t.Fatalf("MXL: err=%v values=%v", err, mxl.SourceValues != nil)
-			}
-			if value := sourceValueAt(t, mxl.SourceValues, tc.path); value.Model != ModelValueOutOfRange || value.Owner != nil || len(mxl.SourceValues.RootFiles) != 1 {
-				t.Fatalf("MXL value %+v", value)
+			for _, lenient := range []bool{false, true} {
+				mxl, err := DecodeMXLAssessed(context.Background(), bytes.NewReader(rawMXL(t, document)), DecodeMXLAssessmentOptions{Lenient: lenient, SourceValues: true})
+				if !errors.Is(err, ErrInexactProjection) || errors.Is(err, ErrInvalidDocument) || mxl.Package != nil || mxl.Accepted || mxl.SourceValues == nil || mxl.Conversion.State != validation.ConversionUnrepresentable {
+					t.Fatalf("MXL lenient=%v: err=%v values=%v", lenient, err, mxl.SourceValues != nil)
+				}
+				if value := sourceValueAt(t, mxl.SourceValues, tc.path); value.Model != ModelValueOutOfRange || value.Owner != nil || len(mxl.SourceValues.RootFiles) != 1 {
+					t.Fatalf("MXL value %+v", value)
+				}
 			}
 		})
 	}
@@ -579,7 +605,7 @@ func TestSourceValuesMXLSelectedDocumentAndLinks(t *testing.T) {
 		map[string]string{"music/score.musicxml": selected, "other.musicxml": other})
 	resolver := &countingResolver{}
 	result, err := DecodeMXLAssessed(context.Background(), bytes.NewReader(archive), DecodeMXLAssessmentOptions{Lenient: true, SourceValues: true, Assessment: MXLAssessmentOptions{Resolver: resolver}})
-	if err != nil || result.Package == nil || result.SourceValues == nil {
+	if !onlyProjection(err, 1) || result.Package == nil || result.SourceValues == nil {
 		t.Fatalf("%v", err)
 	}
 	values := result.SourceValues
@@ -674,33 +700,37 @@ func TestSourceValuesLossIsNeverSilent(t *testing.T) {
 	score := sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes>` + sourceValuesNote("1.00000000000000000001") + `</measure>`)
 	const path = "/score-partwise/part/measure/note/duration"
 	for _, lenient := range []bool{false, true} {
+		// The rounded document comes back only with the projection error and
+		// the exact value.
 		xmlResult, err := decodeSourceValues(t, score, lenient)
-		if (err == nil) != lenient {
+		if !onlyProjection(err, 1) || xmlResult.Document == nil || !xmlResult.Accepted {
 			t.Fatalf("XML lenient=%v: %v", lenient, err)
 		}
-		if value := sourceValueAt(t, xmlResult.SourceValues, path); value.Model != ModelValueRounded {
+		if value := sourceValueAt(t, xmlResult.SourceValues, path); value.Model != ModelValueRounded || value.Value.State != validation.EvidenceKnown {
 			t.Fatalf("XML lenient=%v: %s", lenient, value.Model)
 		}
 		mxlResult, err := DecodeMXLAssessed(context.Background(), bytes.NewReader(rawMXL(t, score)), DecodeMXLAssessmentOptions{Lenient: lenient, SourceValues: true})
-		if lenient {
-			if err != nil || mxlResult.SourceValues == nil || sourceValueAt(t, mxlResult.SourceValues, path).Model != ModelValueRounded {
-				t.Fatalf("MXL lenient: %v", err)
+		if !onlyProjection(err, 1) || mxlResult.Package == nil || !mxlResult.Accepted || mxlResult.SourceValues == nil || sourceValueAt(t, mxlResult.SourceValues, path).Model != ModelValueRounded {
+			t.Fatalf("MXL lenient=%v: %v", lenient, err)
+		}
+		if failures := mxlResult.SourceLine.Failures(); !failures.Violated || failures.Failed != 1 || !mxlResult.ModelLine.Satisfied() {
+			t.Fatalf("MXL lenient=%v: line 2 should keep its model failure: %+v", lenient, failures)
+		}
+		// Without SourceValues strict loading rejects instead.
+		if !lenient {
+			if _, err := DecodeAssessed(context.Background(), strings.NewReader(score), DecodeAssessmentOptions{}); !errors.Is(err, ErrInvalidDocument) {
+				t.Fatalf("XML without values: %v", err)
 			}
-			continue
-		}
-		// Strict MXL loading rejects in line 2, before conversion reads values.
-		if !errors.Is(err, ErrInvalidDocument) || mxlResult.SourceValues != nil {
-			t.Fatalf("MXL strict: %v %v", err, mxlResult.SourceValues)
-		}
-		if failures := mxlResult.SourceLine.Failures(); !failures.Violated {
-			t.Fatal("MXL strict: no failure")
+			if plain, err := DecodeMXLAssessed(context.Background(), bytes.NewReader(rawMXL(t, score)), DecodeMXLAssessmentOptions{}); !errors.Is(err, ErrInvalidDocument) || plain.Package != nil {
+				t.Fatalf("MXL without values: %v", err)
+			}
 		}
 	}
 
 	// Encoding writes the rounded model; reading it back is exact for what
 	// was written, while the original source values keep the difference.
 	result, err := decodeSourceValues(t, score, true)
-	if err != nil {
+	if !onlyProjection(err, 1) {
 		t.Fatal(err)
 	}
 	var encoded bytes.Buffer
@@ -717,35 +747,86 @@ func TestSourceValuesLossIsNeverSilent(t *testing.T) {
 	}
 }
 
-// Without the option nothing changes; with it, the reports and the model are
-// those of the same call without it.
-func TestSourceValuesOptionChangesNothingElse(t *testing.T) {
-	for _, document := range []string{
-		sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes>` + sourceValuesNote("1") + `</measure>`),
-		sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes>` + sourceValuesNote("1.00000000000000000001") + `</measure>`),
-		sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions><staves>18446744073709551616</staves></attributes></measure>`),
+// Without the option nothing changes. With it the reports, the conversion
+// and the model are those of the same call without it; only a valid source
+// whose numbers the model cannot hold unchanged is judged apart from that
+// projection: accepted with a ProjectionError, or a bare ConversionError.
+func TestSourceValuesOptionChangesOnlyTheProjectionVerdict(t *testing.T) {
+	for name, document := range map[string]string{
+		"exact":   sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes>` + sourceValuesNote("1") + `</measure>`),
+		"rounded": sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes>` + sourceValuesNote("1.00000000000000000001") + `</measure>`),
+		"beyond":  sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions><staves>18446744073709551616</staves></attributes></measure>`),
 	} {
 		for _, lenient := range []bool{false, true} {
 			plain, plainErr := DecodeAssessed(context.Background(), strings.NewReader(document), DecodeAssessmentOptions{Lenient: lenient})
-			if plain.SourceValues != nil {
-				t.Fatal("SourceValues without the option")
-			}
 			with, withErr := DecodeAssessed(context.Background(), strings.NewReader(document), DecodeAssessmentOptions{Lenient: lenient, SourceValues: true})
+			if plain.SourceValues != nil || with.SourceValues == nil {
+				t.Fatal("SourceValues should come with the option only")
+			}
 			with.SourceValues = nil
-			if (plainErr == nil) != (withErr == nil) || plainErr != nil && plainErr.Error() != withErr.Error() {
-				t.Fatalf("errors differ: %v / %v", plainErr, withErr)
+			if !reflect.DeepEqual(plain.SourceLine, with.SourceLine) || !reflect.DeepEqual(plain.Conversion, with.Conversion) {
+				t.Fatalf("%s lenient=%v: reports differ", name, lenient)
 			}
-			if !reflect.DeepEqual(plain, with) {
-				t.Fatalf("results differ:\n%+v\n%+v", plain, with)
+			switch name {
+			case "exact":
+				if plainErr != nil || withErr != nil || !reflect.DeepEqual(plain, with) {
+					t.Fatalf("exact lenient=%v: %v / %v", lenient, plainErr, withErr)
+				}
+			case "rounded":
+				if !onlyProjection(withErr, 1) || with.Document == nil || !with.Accepted || !with.ModelLine.Satisfied() {
+					t.Fatalf("rounded lenient=%v: %v", lenient, withErr)
+				}
+				if lenient {
+					if plainErr != nil || plain.Accepted || !Equal(plain.Document, with.Document) || !reflect.DeepEqual(plain.ModelLine, with.ModelLine) {
+						t.Fatalf("rounded lenient: %v", plainErr)
+					}
+				} else if !errors.Is(plainErr, ErrInvalidDocument) || errors.Is(plainErr, ErrInexactProjection) || plain.Document != nil {
+					t.Fatalf("rounded strict: %v", plainErr)
+				}
+			case "beyond":
+				for _, err := range []error{plainErr, withErr} {
+					var conversion *ConversionError
+					if !errors.As(err, &conversion) || !errors.Is(err, ErrInexactProjection) {
+						t.Fatalf("beyond lenient=%v: %v", lenient, err)
+					}
+				}
+				if errors.Is(withErr, ErrInvalidDocument) || errors.Is(plainErr, ErrInvalidDocument) == lenient || plain.Document != nil || with.Document != nil {
+					t.Fatalf("beyond lenient=%v: %v / %v", lenient, plainErr, withErr)
+				}
 			}
+
 			plainMXL, plainErr := DecodeMXLAssessed(context.Background(), bytes.NewReader(rawMXL(t, document)), DecodeMXLAssessmentOptions{Lenient: lenient})
 			withMXL, withErr := DecodeMXLAssessed(context.Background(), bytes.NewReader(rawMXL(t, document)), DecodeMXLAssessmentOptions{Lenient: lenient, SourceValues: true})
-			if plainMXL.SourceValues != nil {
-				t.Fatal("MXL SourceValues without the option")
+			if plainMXL.SourceValues != nil || withMXL.SourceValues == nil {
+				t.Fatal("MXL SourceValues should come with the option only")
 			}
-			withMXL.SourceValues = nil
-			if (plainErr == nil) != (withErr == nil) || !reflect.DeepEqual(plainMXL.Package, withMXL.Package) || plainMXL.Accepted != withMXL.Accepted || plainMXL.Conversion.State != withMXL.Conversion.State {
-				t.Fatalf("MXL results differ: %v / %v", plainErr, withErr)
+			if plainMXL.SourceLine.Failures().Failed != withMXL.SourceLine.Failures().Failed || plainMXL.SourceLine.Satisfied() != withMXL.SourceLine.Satisfied() {
+				t.Fatalf("%s lenient=%v: MXL line 2 differs", name, lenient)
+			}
+			switch {
+			case name == "exact":
+				if plainErr != nil || withErr != nil || !reflect.DeepEqual(plainMXL.Package, withMXL.Package) || !withMXL.Accepted || !reflect.DeepEqual(plainMXL.Conversion, withMXL.Conversion) {
+					t.Fatalf("MXL exact lenient=%v: %v / %v", lenient, plainErr, withErr)
+				}
+			case name == "rounded":
+				if !onlyProjection(withErr, 1) || withMXL.Package == nil || !withMXL.Accepted {
+					t.Fatalf("MXL rounded lenient=%v: %v", lenient, withErr)
+				}
+				if lenient {
+					if plainErr != nil || plainMXL.Accepted || !reflect.DeepEqual(plainMXL.Package, withMXL.Package) {
+						t.Fatalf("MXL rounded lenient: %v", plainErr)
+					}
+				} else if !errors.Is(plainErr, ErrInvalidDocument) || plainMXL.Package != nil {
+					t.Fatalf("MXL rounded strict: %v", plainErr)
+				}
+			case name == "beyond":
+				if !errors.Is(withErr, ErrInexactProjection) || errors.Is(withErr, ErrInvalidDocument) || withMXL.Package != nil || withMXL.Conversion.State != validation.ConversionUnrepresentable {
+					t.Fatalf("MXL beyond lenient=%v: %v", lenient, withErr)
+				}
+				// Without the option strict MXL loading stops in line 2.
+				if !lenient && (!errors.Is(plainErr, ErrInvalidDocument) || plainMXL.Conversion.State == validation.ConversionUnrepresentable) {
+					t.Fatalf("MXL beyond strict: %v %q", plainErr, plainMXL.Conversion.State)
+				}
 			}
 		}
 	}
@@ -945,7 +1026,7 @@ func (failingReader) Read([]byte) (int, error) { return 0, errors.New("disk fail
 // A number in an ordered choice, key-alter, belongs to its choice entry.
 func TestSourceValuesNumericChoiceEntry(t *testing.T) {
 	result, err := decodeSourceValues(t, sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions><key><key-step>F</key-step><key-alter>1.00000000000000000001</key-alter><key-step>C</key-step><key-alter>-0.5</key-alter><key-accidental>sharp</key-accidental></key></attributes></measure>`), true)
-	if err != nil || result.Document == nil {
+	if !onlyProjection(err, 1) || result.Document == nil {
 		t.Fatal(err)
 	}
 	key := result.Document.(*ScorePartwise).Part[0].Measure[0].Content[0].Attributes.Key[0]
@@ -1210,21 +1291,36 @@ func TestSourceValuesReplacedAndMergedElements(t *testing.T) {
 func TestSourceValuesTooLong(t *testing.T) {
 	numeral := "1." + strings.Repeat("1", SourceValueMaxDigits)
 	big := &SourceOptions{Budgets: validation.Budgets{MaxRuleSteps: 1 << 40, MaxBufferedBytes: 1 << 40}}
-	read := func(numeral string) (DecodeResult, error) {
-		return DecodeAssessed(context.Background(), strings.NewReader(sourceValuesScore(`<measure number="1" width="`+numeral+`"><attributes><divisions>1</divisions></attributes></measure>`)), DecodeAssessmentOptions{Lenient: true, SourceValues: true, Assessment: big})
+	read := func(numeral string, lenient bool) (DecodeResult, error) {
+		return DecodeAssessed(context.Background(), strings.NewReader(sourceValuesScore(`<measure number="1" width="`+numeral+`"><attributes><divisions>1</divisions></attributes></measure>`)), DecodeAssessmentOptions{Lenient: lenient, SourceValues: true, Assessment: big})
 	}
-	result, err := read(numeral)
-	if err != nil {
+	result, err := read(numeral, true)
+	if !onlyProjection(err, 1) || result.Accepted {
 		t.Fatal(err)
 	}
 	width := sourceValueAt(t, result.SourceValues, "/score-partwise/part/measure/@width")
 	if width.Lexical != numeral || width.Value.State != validation.EvidenceUnknown || width.Value.Reason != SourceValueTooLong || width.Model != ModelValueRounded {
 		t.Fatalf("width %s %+v %s", width.Value.Reason, width.Value.State, width.Model)
 	}
+	// Strict loading cannot return the exact value, so it rejects.
+	if result, err := read(numeral, false); !errors.Is(err, ErrInvalidDocument) || result.Document != nil {
+		t.Fatalf("strict: %v", err)
+	}
 	shorter := "1." + strings.Repeat("1", SourceValueMaxDigits-1)
-	result, err = read(shorter)
-	if err != nil {
+	result, err = read(shorter, false)
+	if !onlyProjection(err, 1) || !result.Accepted {
 		t.Fatal(err)
+	}
+	// MXL loading likewise, after its conversion has read the values.
+	readMXL := func(numeral string) (DecodeMXLResult, error) {
+		archive := rawMXL(t, sourceValuesScore(`<measure number="1" width="`+numeral+`"><attributes><divisions>1</divisions></attributes></measure>`))
+		return DecodeMXLAssessed(context.Background(), bytes.NewReader(archive), DecodeMXLAssessmentOptions{SourceValues: true, Assessment: MXLAssessmentOptions{Graph: MXLGraphOptions{Budgets: big.Budgets}}})
+	}
+	if mxl, err := readMXL(numeral); !errors.Is(err, ErrInvalidDocument) || mxl.Package != nil || mxl.Accepted || mxl.SourceValues == nil {
+		t.Fatalf("MXL strict: %v", err)
+	}
+	if mxl, err := readMXL(shorter); !onlyProjection(err, 1) || mxl.Package == nil || !mxl.Accepted {
+		t.Fatalf("MXL strict at the limit: %v", err)
 	}
 	if width := sourceValueAt(t, result.SourceValues, "/score-partwise/part/measure/@width"); width.Value.State != validation.EvidenceKnown {
 		t.Fatalf("at the limit: %+v", width.Value)
@@ -1317,5 +1413,79 @@ func TestSourceValuesNameMapCharge(t *testing.T) {
 			t.Errorf("%d names hold %d heap bytes, %d charged", n, heap, charge)
 		}
 		recorder.release()
+	}
+}
+
+// Line 2 counts its representability failures once per element, however
+// many of the element's values the model rounds; accepting the source needs
+// SourceValues to account for each such element.
+func TestSourceValuesProjectionCountsElements(t *testing.T) {
+	const r1, r2 = "0.10000000000000000001", "0.20000000000000000001"
+	score := sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions>` +
+		`<staff-details><staff-size scaling="` + r1 + `">` + r2 + `</staff-size></staff-details></attributes>` +
+		`<note default-x="` + r1 + `" default-y="1" relative-x="` + r2 + `"><rest/><duration>1</duration></note></measure>`)
+	result, err := decodeSourceValues(t, score, false)
+	if !onlyProjection(err, 4) || !result.Accepted || result.Document == nil {
+		t.Fatalf("XML: %v", err)
+	}
+	if line := result.SourceLine; line.ModelFailures != 2 || line.Conformance != validation.ConformanceConformant {
+		t.Fatalf("XML line 2: %d model failures", line.ModelFailures)
+	}
+	mxl, err := DecodeMXLAssessed(context.Background(), bytes.NewReader(rawMXL(t, score)), DecodeMXLAssessmentOptions{SourceValues: true})
+	if !onlyProjection(err, 4) || !mxl.Accepted || mxl.Package == nil {
+		t.Fatalf("MXL: %v", err)
+	}
+}
+
+// An invalid source is rejected whatever the model rounds; the lenient mode
+// returns it with the projection error.
+func TestSourceValuesInvalidSourceWithRoundedValue(t *testing.T) {
+	score := sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes>` + sourceValuesNote("1.00000000000000000001") + `<bogus/></measure>`)
+	strict, err := decodeSourceValues(t, score, false)
+	if !errors.Is(err, ErrInvalidDocument) || strict.Document != nil || strict.Accepted || strict.SourceLine.Conformance != validation.ConformanceViolated {
+		t.Fatalf("strict: %v", err)
+	}
+	lenient, err := decodeSourceValues(t, score, true)
+	if !onlyProjection(err, 1) || lenient.Document == nil || lenient.Accepted {
+		t.Fatalf("lenient: %v", err)
+	}
+	mxl, err := DecodeMXLAssessed(context.Background(), bytes.NewReader(rawMXL(t, score)), DecodeMXLAssessmentOptions{SourceValues: true})
+	if !errors.Is(err, ErrInvalidDocument) || mxl.Package != nil || mxl.Accepted {
+		t.Fatalf("MXL strict: %v", err)
+	}
+	mxl, err = DecodeMXLAssessed(context.Background(), bytes.NewReader(rawMXL(t, score)), DecodeMXLAssessmentOptions{Lenient: true, SourceValues: true})
+	if !onlyProjection(err, 1) || mxl.Package == nil || mxl.Accepted {
+		t.Fatalf("MXL lenient: %v", err)
+	}
+}
+
+// Accepting a source despite its model failures relies on line 2 having no
+// model-category rule but representability, the failures SourceValues
+// accounts for.
+func TestSourceValuesLineTwoModelRules(t *testing.T) {
+	d, err := buildSourceLineDefinitions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, rule := range d.rules {
+		if rule.Category == validation.CategoryModel {
+			if !strings.HasPrefix(string(rule.Key.ID), "MX40-SOURCE-REPRESENTABLE-") {
+				t.Errorf("model-category rule %s in line 2", rule.Key.ID)
+			}
+			found++
+		}
+	}
+	if found == 0 {
+		t.Fatal("no representability rule in line 2")
+	}
+	rules, _, err := semanticPackageAssessmentDefinitions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range rules {
+		if rule.Rule.Category == validation.CategoryModel {
+			t.Errorf("model-category package rule %s", rule.Rule.Key.ID)
+		}
 	}
 }

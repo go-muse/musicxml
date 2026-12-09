@@ -106,7 +106,9 @@ The three scenarios share three validation lines, named by the
    bytes and their DTD infoset (undeclared elements and attributes, lexical
    forms, order, DTD-supplied values), source provenance, schema hints, and
    the numeric values the Go model cannot hold (see
-   [Model representability](#model-representability)).
+   [Model representability](#model-representability); with `SourceValues`
+   these do not reject a valid source, see
+   [Projection of valid sources](#projection-of-valid-sources)).
    `ProfileMXLSourceLine` adds the original archive bytes (container path,
    mimetype entry, entry names, compression), the first rootfile's media type,
    which conversion refuses when it is not MusicXML, and schema-hint pairing,
@@ -484,9 +486,9 @@ are written without exponent notation, but the model still uses `float64`
 precision. Integers must fit their generated Go type. Exact arbitrary-precision
 XSD numbers are outside the model's representational range: strict loading
 rejects a value the model cannot hold unchanged (see
-[Model representability](#model-representability)), and the assessed loaders
-can return the exact source numbers next to the model (see
-[Exact source values](#exact-source-values)). Ordinary decoding reads an
+[Model representability](#model-representability)) unless the caller asks
+for the exact source numbers, which the assessed loaders then return next to
+the model (see [Exact source values](#exact-source-values)). Ordinary decoding reads an
 empty decimal element or attribute as 0.
 
 A field whose schema type is the built-in `xs:positiveInteger`,
@@ -813,8 +815,10 @@ It fails for:
   `uint64`.
 
 This is a limit of the model, not of MusicXML: the source stays conformant,
-and the report names the value's path. The failure rejects the document like
-a violation, with a `*ValidationError` cause (`ErrInvalidDocument`). An integer
+and the report names the value's path. Without `SourceValues` the failure
+rejects the document like a violation, with a `*ValidationError` cause
+(`ErrInvalidDocument`); with it, the source is judged apart from its
+projection (see [Projection of valid sources](#projection-of-valid-sources)). An integer
 beyond its Go type also makes conversion fail, so `DecodeResult.Conversion`
 reports it as unrepresentable. Union and list values are held as strings and
 are not checked. The exact values themselves, in both modes, are available
@@ -1738,8 +1742,11 @@ types. `DecodeAssessmentOptions.SourceValues` and
 `DecodeMXLAssessmentOptions.SourceValues` ask the assessed loaders for the
 exact numbers of the source as well: `DecodeResult.SourceValues` and
 `DecodeMXLResult.SourceValues`, a `*SourceValues`. Without the option both are
-nil, and with it the call accepts, rejects and returns exactly what it would
-without it; only the buffered-bytes budget it needs grows.
+nil. With it the reports, the conversion and the model are those of the call
+without it, and the buffered-bytes budget the call needs grows. The one change
+is the verdict on a valid source whose numbers the model cannot hold
+unchanged, described in
+[Projection of valid sources](#projection-of-valid-sources).
 
 The values are read from the same parse that builds the model. For XML that is
 the one parse that line 2 and conversion share; for MXL it is the conversion of
@@ -1805,16 +1812,56 @@ opus, opus-link or score element with its state: a file of the package
 (`invalid`), or, in an XML document, a relative reference with no package to
 resolve it in (`unresolved`). Nothing is fetched and no resolver is called.
 
-Loss is never silent. In the strict mode a value the model rounds or cannot
-hold rejects the document (see [Model representability](#model-representability)),
-and the XML loader still returns `SourceValues`, where that value has its
-exact number, its `Model` state and the same `Node` and path as the finding.
-The lenient mode returns the document with the same `Model` states. An MXL
-archive that line 2 rejects in the strict mode is not converted, so its
-`SourceValues` is nil and the `SourceLine` finding names the value; with the
-lenient mode, or after a failed conversion or model-line rejection, it is
-returned. `Encode` writes what the model holds, so a rounded value is lost from
-an encoded copy; only the `SourceValues` of the original read keep it.
+#### Projection of valid sources
+
+Strict loading checks that the source is valid MusicXML whether or not the Go
+model can hold its numbers. The model is a projection of the source, and a
+value it cannot hold unchanged is a limit of that projection, never hidden by
+rounding. With `SourceValues`, the two verdicts are reported apart:
+
+- The source verdict. Line 2 keeps the
+  [representability](#model-representability) failure in `SourceLine`, a
+  model failure (`Report.ModelFailures`) beside a conformant source
+  (`Conformance` is conformant), but the failure alone does not reject the
+  document. Line 2 accepts it when every other check passes and
+  `SourceValues` holds each such value exactly: a value longer than
+  `SourceValueMaxDigits` digits still rejects the document, since its exact
+  number cannot be returned. An MXL archive goes on to conversion, which reads
+  the values, under the same condition.
+- The projection verdict. When the model rounds a value, as `float64` does
+  with `1.00000000000000000001`, the call returns the document, `Accepted` is
+  true, and the error is a `*ProjectionError` that counts the rounded values;
+  each has `Model` `rounded` and its exact `Value` in `SourceValues`. When a
+  value is beyond its field's Go type, as a `xs:positiveInteger` beyond
+  `uint64`, there is no model to return: the error is a `*ConversionError` in
+  the state `validation.ConversionUnrepresentable`, line 3 does not run, and
+  `Accepted` is false.
+
+Both errors match `ErrInexactProjection` and neither matches
+`ErrInvalidDocument`. A caller that needs the model to equal the source treats
+`ErrInexactProjection` as a rejection; a caller that reads numbers from
+`SourceValues` keeps the document:
+
+```go
+result, err := musicxml.DecodeAssessed(ctx, reader,
+	musicxml.DecodeAssessmentOptions{SourceValues: true})
+var rounded *musicxml.ProjectionError
+if err != nil && !errors.As(err, &rounded) {
+	return err // an invalid source, or no model at all
+}
+// result.Document is valid MusicXML; result.SourceValues has the exact numbers.
+```
+
+A source that fails any other check is rejected as before, whatever its
+numbers. The lenient mode returns the document with the same
+`*ProjectionError` when the model rounds a value, and `Accepted` reports both
+verdicts together. Line 3 checks the model that is returned, so a rule that
+compares numbers, such as the timeline's durations, sees the rounded values.
+Without `SourceValues` there is no exact value to return, and strict loading
+rejects the document as before.
+
+`Encode` writes what the model holds, so a rounded value is lost from an
+encoded copy; only the `SourceValues` of the original read keep it.
 
 The caller owns the result. Nothing changes it after the call returns, so it
 may be read, including through `Lookup`, from several goroutines. `Owner`

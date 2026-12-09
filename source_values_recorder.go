@@ -887,6 +887,41 @@ func (r *sourceValueRecorder) modelState(value *SourceValue, record sourceValueR
 	return ModelValueSubstituted
 }
 
+// projectionLoss counts the elements holding a value that the model cannot
+// hold unchanged, as the line-2 representability rule counts its failures:
+// once per element. tooLong reports that such a value has no exact Value
+// here. An element's values are adjacent in r.out.Values: its attributes,
+// then the text of an element with simple content, which has no children.
+func (r *sourceValueRecorder) projectionLoss() (nodes uint64, tooLong bool) {
+	var last validation.NodeID
+	for i := range r.out.Values {
+		value, record := &r.out.Values[i], r.records[i]
+		if !record.lexicalOK || sourceValueHeld(record, value.Kind) {
+			continue
+		}
+		if value.Value.State != validation.EvidenceKnown {
+			tooLong = true
+		}
+		if value.Node != last {
+			nodes++
+			last = value.Node
+		}
+	}
+	return nodes, tooLong
+}
+
+// sourceValueHeld reports whether the field's Go type holds a valid numeral
+// unchanged, whatever the document's field holds.
+func sourceValueHeld(record sourceValueRecord, kind validation.AtomicKind) bool {
+	switch record.field.goType.Kind() {
+	case reflect.Float32, reflect.Float64:
+		if kind == validation.AtomicDecimal {
+			return xsd.ModelRepresentation{Binary64: true}.Represents(record.decimal)
+		}
+	}
+	return sourceValueFits(record, kind, record.field.goType)
+}
+
 // sourceValueFits reports whether a valid numeral fits the Go type of its
 // field, the range check of conversion.
 func sourceValueFits(record sourceValueRecord, kind validation.AtomicKind, goType reflect.Type) bool {

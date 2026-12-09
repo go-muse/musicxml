@@ -75,6 +75,14 @@ var (
 	// ErrInvalidDocument reports one or more MusicXML XSD violations.
 	ErrInvalidDocument = errors.New("musicxml: invalid document")
 
+	// ErrInexactProjection reports a numeric source value that the Go model
+	// cannot hold unchanged: a *ProjectionError, returned with a document
+	// whose float64 fields round such values, or a *ConversionError in the
+	// state validation.ConversionUnrepresentable, for a value beyond its
+	// field's Go type. It describes the model, not the source, and does not
+	// match ErrInvalidDocument.
+	ErrInexactProjection = errors.New("musicxml: source value has no exact form in the model")
+
 	// ErrDocumentTooDeep reports a programmatically constructed document whose
 	// element nesting exceeds the safe model traversal limit.
 	ErrDocumentTooDeep = errors.New(

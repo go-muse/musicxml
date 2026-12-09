@@ -405,7 +405,9 @@ type assertion through `AsScorePartwise`, `AsScoreTimewise`, and
   `float64` precision, and integer values must fit their Go representation;
   the model does not preserve arbitrary-precision XSD values. The assessed
   loaders can return them exactly next to the model
-  ([exact source values](API.md#exact-source-values)).
+  ([exact source values](API.md#exact-source-values)); strict loading then
+  accepts a valid source whose numbers the model rounds, and reports the
+  rounding with a `*ProjectionError`.
 - `ResolveOpus` decodes linked resources with the default XML depth limit of
   256. `MXLOptions.MaxXMLDepth` applies to the primary document, not later
   linked-resource resolution.

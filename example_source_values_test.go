@@ -2,6 +2,7 @@ package musicxml_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -10,8 +11,10 @@ import (
 )
 
 // Reading the exact numbers of the source next to the model, which holds
-// decimals as float64. Lenient loading returns the model although one value
-// is rounded; the source values say which, and what was written.
+// decimals as float64. The source is valid, so strict loading accepts it,
+// and returns the model with a ProjectionError because one value is
+// rounded; the source values say which, and what was written. A caller that
+// needs the model to equal the source treats that error as a rejection.
 func ExampleDecodeAssessed_sourceValues() {
 	source := `<score-partwise version="4.0">` +
 		`<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>` +
@@ -22,8 +25,11 @@ func ExampleDecodeAssessed_sourceValues() {
 		`<beam>begin</beam></note>` +
 		`</measure></part></score-partwise>`
 	result, err := musicxml.DecodeAssessed(context.Background(), strings.NewReader(source),
-		musicxml.DecodeAssessmentOptions{Lenient: true, SourceValues: true})
-	if err != nil {
+		musicxml.DecodeAssessmentOptions{SourceValues: true})
+	var projection *musicxml.ProjectionError
+	if errors.As(err, &projection) {
+		fmt.Println("accepted:", result.Accepted, "rounded values:", projection.Rounded)
+	} else if err != nil {
 		log.Fatal(err)
 	}
 	values := result.SourceValues
@@ -41,6 +47,7 @@ func ExampleDecodeAssessed_sourceValues() {
 	number := values.Lookup(&note.Beam[0], "Number")
 	fmt.Println("beam number:", number.Presence, number.Effective.Value.Integer)
 	// Output:
+	// accepted: true rounded values: 1
 	// /score-partwise/part/measure/note/duration: 1.00000000000000000001, model rounded
 	// duration: written 1.00000000000000000001 model 1
 	// beam number: schema-default 1

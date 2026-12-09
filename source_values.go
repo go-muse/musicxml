@@ -1,6 +1,7 @@
 package musicxml
 
 import (
+	"fmt"
 	"reflect"
 
 	"github.com/go-muse/musicxml/validation"
@@ -22,6 +23,34 @@ const (
 	// digits or exceeds validation.MaxExactValueBytes.
 	SourceValueTooLong validation.Code = "exact-value-too-long"
 )
+
+// ProjectionError is returned with the document by DecodeAssessed and
+// DecodeMXLAssessed when SourceValues are requested and the returned
+// document's float64 fields hold rounded values: SourceValues.Values lists
+// each with Model ModelValueRounded and its exact Value, which only the
+// lenient mode may leave unknown for a numeral longer than
+// SourceValueMaxDigits digits. It matches
+// ErrInexactProjection, never ErrInvalidDocument: in the strict mode the
+// document was accepted, as DecodeResult.Accepted and
+// DecodeMXLResult.Accepted report. A caller that needs the model to equal
+// the source treats it as a rejection.
+type ProjectionError struct {
+	// Rounded counts the values whose Model is ModelValueRounded.
+	Rounded int
+}
+
+// Error describes the rounded values.
+func (e *ProjectionError) Error() string {
+	if e == nil {
+		return "musicxml: nil projection error"
+	}
+	return fmt.Sprintf("musicxml: the model rounds %d source value(s); see SourceValues", e.Rounded)
+}
+
+// Is matches ErrInexactProjection.
+func (e *ProjectionError) Is(target error) bool {
+	return target == ErrInexactProjection
+}
 
 // SourceValueOrigin tells how a value came to be in the document.
 type SourceValueOrigin string

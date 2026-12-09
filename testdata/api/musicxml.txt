@@ -1192,6 +1192,7 @@ type ConversionError struct, field Cause error
 type ConversionError struct, field State validation.ConversionState
 type ConversionError struct, field order State Cause
 type ConversionError, method (*ConversionError) Error() string
+type ConversionError, method (*ConversionError) Is(target error) bool
 type ConversionError, method (*ConversionError) Unwrap() error
 type Credit struct, field Content CreditContents `xml:",any"`
 type Credit struct, field ID *string `xml:"id,attr,omitempty"`
@@ -3435,6 +3436,10 @@ type Print struct, field StaffSpacing *Tenths `xml:"staff-spacing,attr,omitempty
 type Print struct, field SystemLayout *SystemLayout `xml:"system-layout,omitempty"`
 type Print struct, field order PageLayout SystemLayout StaffLayout MeasureLayout MeasureNumbering PartNameDisplay PartAbbreviationDisplay StaffSpacing NewSystem NewPage BlankPage PageNumber ID
 type Print struct, not comparable
+type ProjectionError struct, comparable
+type ProjectionError struct, field Rounded int
+type ProjectionError, method (*ProjectionError) Error() string
+type ProjectionError, method (*ProjectionError) Is(target error) bool
 type Release struct, comparable
 type Release struct, embedded Empty Empty
 type Release struct, field Offset *Divisions `xml:"offset,attr,omitempty"`
@@ -4438,6 +4443,7 @@ var ErrDocumentTooDeep error
 var ErrEmptyDocument error
 var ErrEntityNestingLimit error
 var ErrIncompleteAssessment error
+var ErrInexactProjection error
 var ErrInvalidConfiguration error
 var ErrInvalidDecodeOptions error
 var ErrInvalidDocument error

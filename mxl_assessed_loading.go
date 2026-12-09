@@ -25,8 +25,12 @@ type DecodeMXLAssessmentOptions struct {
 	// false. Operational failures still return an error and no package.
 	Lenient bool
 	// SourceValues fills DecodeMXLResult.SourceValues with the exact numeric
-	// values of the package's selected document, read by its conversion. It
-	// does not change what is accepted or returned.
+	// values of the package's selected document, read by its conversion. As
+	// for DecodeAssessmentOptions.SourceValues, a value the model cannot hold
+	// unchanged does not reject a valid archive that SourceValues holds
+	// exactly: such an archive goes on to conversion, and comes back with a
+	// *ProjectionError when the model rounds a value, or fails conversion
+	// with a *ConversionError. Both match ErrInexactProjection.
 	SourceValues bool
 }
 
@@ -44,12 +48,14 @@ type DecodeMXLResult struct {
 	// also the returned *ConversionError.
 	Conversion validation.ConversionResult
 	// Accepted reports that conversion succeeded, the source bundle was
-	// satisfied and the model assessment was accepted.
+	// satisfied, or failed only by values SourceValues holds exactly, and the
+	// model assessment was accepted.
 	Accepted bool
 	// SourceValues holds the exact numeric values of the selected document
 	// (RootFiles[0]) when DecodeMXLAssessmentOptions.SourceValues asks for
 	// them. Conversion reads them, so they are nil when it does not run: in
-	// the strict mode after line 2 rejects the archive. They are returned
+	// the strict mode after line 2 rejects the archive for any failure but a
+	// value the model cannot hold unchanged. They are returned
 	// after a failed conversion or a model-line rejection too. Owner links
 	// are set only with a returned Package.
 	SourceValues *SourceValues
@@ -180,15 +186,29 @@ func DecodeMXLAssessed(ctx context.Context, reader io.Reader, options DecodeMXLA
 		// preamble, is reported in the bundle, as by InspectMXL.
 		result.SourceLine, sourceErr = source.inspectOpenedRawPackage(archive, openErr)
 	}
-	defer func() { err = errors.Join(err, source.bundleLease.Close()) }()
+	defer func() {
+		// Joining a nil error would hide a lone *ProjectionError behind a join.
+		if closeErr := source.bundleLease.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
 	sourceAccepted := result.SourceLine.Satisfied()
+	// With SourceValues, failures of the representability rule alone do not
+	// stop line 2: conversion runs, and the values it reads must account for
+	// every failure before the archive counts as accepted.
+	var projectionFailures uint64
+	if !sourceAccepted && sourceErr == nil && options.SourceValues {
+		if failures, ok := bundleOnlyModelFailures(result.SourceLine); ok {
+			projectionFailures = failures
+		}
+	}
 	if sourceErr != nil {
 		if options.Lenient || sourceAccepted {
 			return result, sourceErr
 		}
 		return result, errors.Join(sourceErr, bundleAcceptanceError("mxl-source", result.SourceLine))
 	}
-	if !sourceAccepted && !options.Lenient {
+	if !sourceAccepted && projectionFailures == 0 && !options.Lenient {
 		return result, bundleAcceptanceError("mxl-source", result.SourceLine)
 	}
 
@@ -199,8 +219,10 @@ func DecodeMXLAssessed(ctx context.Context, reader io.Reader, options DecodeMXLA
 	limits.infoset = account
 	var pkg *MXLPackage
 	var convErr error
+	var values *sourceValueRecorder
 	if options.SourceValues {
-		values, valuesErr := newSourceValueRecorder(account, "", "")
+		var valuesErr error
+		values, valuesErr = newSourceValueRecorder(account, "", "")
 		if valuesErr != nil {
 			return result, valuesErr
 		}
@@ -221,6 +243,9 @@ func DecodeMXLAssessed(ctx context.Context, reader io.Reader, options DecodeMXLA
 				err = errors.Join(err, valuesErr)
 				result.Package, result.Accepted = nil, false
 			}
+			if err == nil && result.Package != nil {
+				err = sourceProjectionError(result.SourceValues)
+			}
 		}()
 	}
 	pkg, convErr = decodeMXLPackageContext(ctx, bytes.NewReader(data), limits)
@@ -237,6 +262,13 @@ func DecodeMXLAssessed(ctx context.Context, reader io.Reader, options DecodeMXLA
 		return result, &ConversionError{State: state, Cause: convErr}
 	}
 	result.Conversion.State = validation.ConversionConverted
+	if projectionFailures != 0 {
+		if nodes, tooLong := values.projectionLoss(); nodes == projectionFailures && !tooLong {
+			sourceAccepted = true
+		} else if !options.Lenient {
+			return result, bundleAcceptanceError("mxl-source", result.SourceLine)
+		}
+	}
 	if decodeMXLStageHook != nil {
 		decodeMXLStageHook("model", account)
 	}

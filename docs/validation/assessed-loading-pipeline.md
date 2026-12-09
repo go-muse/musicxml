@@ -75,13 +75,22 @@ The acceptance sequence is:
 
 On request (`DecodeAssessmentOptions.SourceValues`), `SourceValues` adds the
 exact numeric values of the source, read from the same parse, with their source
-and model places; it changes none of the four outputs. See
-[exact source values](../../API.md#exact-source-values).
+and model places. It leaves the reports, the conversion and the model as they
+are, and changes one verdict: a valid source whose numbers the model cannot
+hold unchanged is no longer rejected for that alone. The document comes back
+with a `*ProjectionError` when the model rounds a value, and a value beyond
+its Go type leaves the `*ConversionError`; both match `ErrInexactProjection`.
+See [exact source values](../../API.md#exact-source-values) and
+[projection of valid sources](../../API.md#projection-of-valid-sources).
 
 A source value the model cannot hold unchanged, such as an exact positive
 decimal that would underflow to zero in a `float64` field, is rejected in the
 source by the representability rule (`MX40-SOURCE-REPRESENTABLE-*`), so the
-model stage sees the values the source assessed. The model stage remains the
+model stage sees the values the source assessed. With `SourceValues` the rule's
+failures stay in the source report but reject only when `SourceValues` cannot
+account for them: the count of elements with such a value must equal the
+rule's failures, each value must be held exactly, and no other check may fail.
+The model stage then sees the rounded values. The model stage remains the
 assessment of the converted structure, the same as `AssessModel`. Model
 locations remain field/index locations; a model-stage failure does not rewrite
 the satisfied source report.

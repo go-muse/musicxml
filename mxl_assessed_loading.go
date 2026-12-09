@@ -243,8 +243,8 @@ func DecodeMXLAssessed(ctx context.Context, reader io.Reader, options DecodeMXLA
 				err = errors.Join(err, valuesErr)
 				result.Package, result.Accepted = nil, false
 			}
-			if err == nil && result.Package != nil {
-				err = sourceProjectionError(result.SourceValues)
+			if err == nil && result.Package != nil && result.SourceValues != nil {
+				err = sourceProjectionError(values)
 			}
 		}()
 	}
@@ -259,11 +259,19 @@ func DecodeMXLAssessed(ctx context.Context, reader io.Reader, options DecodeMXLA
 			state = validation.ConversionUnrepresentable
 		}
 		result.Conversion.State = state
-		return result, &ConversionError{State: state, Cause: convErr}
+		conversionErr := &ConversionError{State: state, Cause: convErr}
+		// The values conversion read before it failed cannot account for line
+		// 2; a too-long one among them keeps the rejection, as for XML.
+		if projectionFailures != 0 && !options.Lenient {
+			if _, tooLong := values.projectionLoss(); tooLong {
+				return result, errors.Join(conversionErr, bundleAcceptanceError("mxl-source", result.SourceLine))
+			}
+		}
+		return result, conversionErr
 	}
 	result.Conversion.State = validation.ConversionConverted
 	if projectionFailures != 0 {
-		if nodes, tooLong := values.projectionLoss(); nodes == projectionFailures && !tooLong {
+		if values.accounts(projectionFailures) {
 			sourceAccepted = true
 		} else if !options.Lenient {
 			return result, bundleAcceptanceError("mxl-source", result.SourceLine)

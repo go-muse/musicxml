@@ -16,6 +16,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/go-muse/musicxml/internal/xsd"
 	"github.com/go-muse/musicxml/validation"
 )
 
@@ -1487,5 +1488,104 @@ func TestSourceValuesLineTwoModelRules(t *testing.T) {
 		if rule.Rule.Category == validation.CategoryModel {
 			t.Errorf("model-category package rule %s", rule.Rule.Key.ID)
 		}
+	}
+}
+
+// A value in an element that an invalid source merges into an earlier one is
+// unlinked, yet the merged struct holds it rounded: the lenient mode reports
+// it with the projection error too.
+func TestSourceValuesRoundedInMergedElement(t *testing.T) {
+	score := sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions></attributes>` +
+		`<direction><direction-type><words>x</words></direction-type><sound/><sound tempo="1.00000000000000000001"/></direction></measure>`)
+	result, err := decodeSourceValues(t, score, true)
+	if !onlyProjection(err, 1) || result.Document == nil || result.Accepted {
+		t.Fatalf("XML: %v", err)
+	}
+	if value := sourceValueAt(t, result.SourceValues, "/score-partwise/part/measure/direction/sound[2]/@tempo"); value.Model != ModelValueUnlinked {
+		t.Fatalf("tempo %s", value.Model)
+	}
+	mxl, err := DecodeMXLAssessed(context.Background(), bytes.NewReader(rawMXL(t, score)), DecodeMXLAssessmentOptions{Lenient: true, SourceValues: true})
+	if !onlyProjection(err, 1) || mxl.Package == nil || mxl.Accepted {
+		t.Fatalf("MXL: %v", err)
+	}
+	if _, err := decodeSourceValues(t, score, false); !errors.Is(err, ErrInvalidDocument) {
+		t.Fatalf("strict: %v", err)
+	}
+}
+
+// A too-long numeral beyond its Go type: no model, and the source rejection
+// stays, in XML and MXL alike. Lenient MXL loading returns a too-long rounded
+// value with the projection error.
+func TestSourceValuesTooLongBeyondRange(t *testing.T) {
+	big := validation.Budgets{MaxRuleSteps: 1 << 40, MaxBufferedBytes: 1 << 40}
+	score := sourceValuesScore(`<measure number="1"><attributes><divisions>1</divisions><staves>` + strings.Repeat("9", SourceValueMaxDigits+5) + `</staves></attributes></measure>`)
+	result, err := DecodeAssessed(context.Background(), strings.NewReader(score), DecodeAssessmentOptions{SourceValues: true, Assessment: &SourceOptions{Budgets: big}})
+	if !errors.Is(err, ErrInvalidDocument) || !errors.Is(err, ErrInexactProjection) || result.Document != nil {
+		t.Fatalf("XML: %v", err)
+	}
+	mxlOptions := MXLAssessmentOptions{Graph: MXLGraphOptions{Budgets: big}}
+	mxl, err := DecodeMXLAssessed(context.Background(), bytes.NewReader(rawMXL(t, score)), DecodeMXLAssessmentOptions{SourceValues: true, Assessment: mxlOptions})
+	if !errors.Is(err, ErrInvalidDocument) || !errors.Is(err, ErrInexactProjection) || mxl.Package != nil {
+		t.Fatalf("MXL: %v", err)
+	}
+	width := sourceValuesScore(`<measure number="1" width="1.` + strings.Repeat("1", SourceValueMaxDigits) + `"><attributes><divisions>1</divisions></attributes></measure>`)
+	mxl, err = DecodeMXLAssessed(context.Background(), bytes.NewReader(rawMXL(t, width)), DecodeMXLAssessmentOptions{Lenient: true, SourceValues: true, Assessment: mxlOptions})
+	if !onlyProjection(err, 1) || mxl.Package == nil || mxl.Accepted {
+		t.Fatalf("MXL lenient: %v", err)
+	}
+}
+
+// accounts compares elements, not values, with the rule's failures, and
+// needs every such value exact.
+func TestSourceValuesAccountsForFailures(t *testing.T) {
+	float := &sourceValueField{goType: reflect.TypeFor[float64]()}
+	recorder := func(known bool, values ...struct {
+		node    validation.NodeID
+		lexical string
+	}) *sourceValueRecorder {
+		r := &sourceValueRecorder{out: &SourceValues{}}
+		for _, v := range values {
+			decimal, ok := xsd.ParseDecimal(v.lexical)
+			if !ok {
+				t.Fatalf("numeral %s", v.lexical)
+			}
+			value := SourceValue{Node: v.node, Kind: validation.AtomicDecimal, Value: validation.Evidence[validation.Atomic]{State: validation.EvidenceKnown}}
+			if !known {
+				value.Value = validation.Unknown[validation.Atomic](SourceValueTooLong)
+			}
+			r.out.Values = append(r.out.Values, value)
+			r.records = append(r.records, sourceValueRecord{field: float, decimal: decimal, lexicalOK: true})
+		}
+		return r
+	}
+	type v = struct {
+		node    validation.NodeID
+		lexical string
+	}
+	const inexact = "0.10000000000000000001"
+	r := recorder(true, v{3, inexact}, v{3, "1"}, v{3, inexact}, v{5, inexact}, v{6, "2"})
+	for failures, want := range map[uint64]bool{0: false, 1: false, 2: true, 3: false} {
+		if got := r.accounts(failures); got != want {
+			t.Errorf("accounts(%d) = %v", failures, got)
+		}
+	}
+	if recorder(false, v{3, inexact}).accounts(1) {
+		t.Error("a too-long value accounts for a failure")
+	}
+}
+
+// Only an unrepresentable conversion is an inexact projection.
+func TestConversionErrorInexactProjection(t *testing.T) {
+	for state, want := range map[validation.ConversionState]bool{
+		validation.ConversionUnrepresentable: true,
+		validation.ConversionFailed:          false,
+		validation.ConversionIncomplete:      false,
+	} {
+		if got := errors.Is(&ConversionError{State: state}, ErrInexactProjection); got != want {
+			t.Errorf("%s: %v", state, got)
+		}
+	}
+	if errors.Is((*ConversionError)(nil), ErrInexactProjection) {
+		t.Error("nil matches")
 	}
 }

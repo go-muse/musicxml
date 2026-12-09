@@ -1833,9 +1833,10 @@ rounding. With `SourceValues`, the two verdicts are reported apart:
   true, and the error is a `*ProjectionError` that counts the rounded values;
   each has `Model` `rounded` and its exact `Value` in `SourceValues`. When a
   value is beyond its field's Go type, as a `xs:positiveInteger` beyond
-  `uint64`, there is no model to return: the error is a `*ConversionError` in
-  the state `validation.ConversionUnrepresentable`, line 3 does not run, and
-  `Accepted` is false.
+  `uint64`, there is no model to return: the error's only cause is a
+  `*ConversionError` (found with `errors.As`) in the state
+  `validation.ConversionUnrepresentable`, line 3 does not run, and `Accepted`
+  is false. A too-long numeral still adds the source rejection.
 
 Both errors match `ErrInexactProjection` and neither matches
 `ErrInvalidDocument`. A caller that needs the model to equal the source treats

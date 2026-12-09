@@ -31,7 +31,7 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `SourceValues`, and the representability failure stays in `SourceLine` as a
   model failure. A value beyond its Go type still leaves no model, and its
   `*ConversionError`, now without an `ErrInvalidDocument` cause, is the only
-  error. Both match the new `ErrInexactProjection`, which
+  cause of the error. Both match the new `ErrInexactProjection`, which
   `*ConversionError` also matches in the state
   `validation.ConversionUnrepresentable` without `SourceValues`. Without the
   option strict loading rejects such sources as before. See

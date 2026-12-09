@@ -910,6 +910,31 @@ func (r *sourceValueRecorder) projectionLoss() (nodes uint64, tooLong bool) {
 	return nodes, tooLong
 }
 
+// accounts reports that the values account for failures, the line-2
+// representability failures of their document: as many elements hold a value
+// the model cannot hold unchanged, and each such value is exact here.
+func (r *sourceValueRecorder) accounts(failures uint64) bool {
+	nodes, tooLong := r.projectionLoss()
+	return nodes == failures && !tooLong
+}
+
+// rounded counts the values a returned document holds rounded: those that
+// compare rounded with their field, and the unlinked ones, in an element that
+// an invalid source merges, which the model cannot hold unchanged.
+func (r *sourceValueRecorder) rounded() int {
+	n := 0
+	for i := range r.out.Values {
+		value, record := &r.out.Values[i], r.records[i]
+		switch {
+		case value.Model == ModelValueRounded:
+			n++
+		case value.Model == ModelValueUnlinked && record.lexicalOK && !sourceValueHeld(record, value.Kind):
+			n++
+		}
+	}
+	return n
+}
+
 // sourceValueHeld reports whether the field's Go type holds a valid numeral
 // unchanged, whatever the document's field holds.
 func sourceValueHeld(record sourceValueRecord, kind validation.AtomicKind) bool {

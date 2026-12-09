@@ -35,7 +35,9 @@ const (
 // DecodeMXLResult.Accepted report. A caller that needs the model to equal
 // the source treats it as a rejection.
 type ProjectionError struct {
-	// Rounded counts the values whose Model is ModelValueRounded.
+	// Rounded counts the values whose Model is ModelValueRounded, and in the
+	// lenient mode the ModelValueUnlinked ones of an invalid source that the
+	// model cannot hold unchanged: a later element merged into theirs.
 	Rounded int
 }
 

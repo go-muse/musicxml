@@ -262,7 +262,7 @@ func decodeAssessedRun(ctx context.Context, run *sourceAssessmentRun, loadModel 
 	// holds each such value exactly. The failures stay in the report.
 	if acceptanceErr != nil && run.source.values != nil && sourceErr == nil && run.source.eof {
 		if failures, ok := reportOnlyModelFailures(report); ok {
-			if nodes, tooLong := run.source.values.projectionLoss(); nodes == failures && !tooLong {
+			if run.source.values.accounts(failures) {
 				acceptanceErr = nil
 			}
 		}
@@ -315,26 +315,19 @@ func decodeAssessedRun(ctx context.Context, run *sourceAssessmentRun, loadModel 
 	if err == nil {
 		result.Document = document
 		result.Accepted = accepted
-		err = sourceProjectionError(result.SourceValues)
+		if values := run.source.values; values != nil && result.SourceValues != nil {
+			err = sourceProjectionError(values)
+		}
 	}
 	return result, err
 }
 
 // sourceProjectionError reports the rounded values of a returned document.
-func sourceProjectionError(values *SourceValues) error {
-	if values == nil {
-		return nil
+func sourceProjectionError(values *sourceValueRecorder) error {
+	if rounded := values.rounded(); rounded != 0 {
+		return &ProjectionError{Rounded: rounded}
 	}
-	rounded := 0
-	for i := range values.Values {
-		if values.Values[i].Model == ModelValueRounded {
-			rounded++
-		}
-	}
-	if rounded == 0 {
-		return nil
-	}
-	return &ProjectionError{Rounded: rounded}
+	return nil
 }
 
 // reportOnlyModelFailures reports that failed model-category decisions are

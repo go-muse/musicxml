@@ -403,7 +403,11 @@ type assertion through `AsScorePartwise`, `AsScoreTimewise`, and
 - The generated model and schema validator target MusicXML 4.0.
 - Numeric values use the generated Go numeric types. Decimal values have
   `float64` precision, and integer values must fit their Go representation;
-  arbitrary-precision XSD values are not preserved.
+  the model does not preserve arbitrary-precision XSD values. The assessed
+  loaders can return them exactly next to the model
+  ([exact source values](API.md#exact-source-values)); strict loading then
+  accepts a valid source whose numbers the model rounds, and reports the
+  rounding with a `*ProjectionError`.
 - `ResolveOpus` decodes linked resources with the default XML depth limit of
   256. `MXLOptions.MaxXMLDepth` applies to the primary document, not later
   linked-resource resolution.

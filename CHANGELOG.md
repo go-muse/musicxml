@@ -7,6 +7,36 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- **Exact source values.** `DecodeAssessmentOptions.SourceValues` and
+  `DecodeMXLAssessmentOptions.SourceValues` return, in
+  `DecodeResult.SourceValues` and `DecodeMXLResult.SourceValues`, every
+  decimal and integer value of the source as an exact
+  `validation.Decimal` or `validation.Integer`, read from the same parse that
+  builds the model. Each value names its source place (path, position, node,
+  part and measure ordinals, independent of `measure@number`), its model
+  owner, field and `Compare` path, and whether the model holds it exactly,
+  rounded, out of range or substituted. `SourceValues.Lookup` tells a written
+  value from a DTD default, an XSD default and an absent one. For MXL it names
+  the selected rootfile and the package's rootfiles, and classifies every
+  XLink reference without fetching. New struct fields break only unkeyed
+  composite literals of `DecodeAssessmentOptions`, `DecodeResult`,
+  `DecodeMXLAssessmentOptions` and `DecodeMXLResult`. See
+  [API.md](API.md#exact-source-values).
+- **Projection of valid sources.** With `SourceValues`, strict loading checks
+  the source apart from what the Go model can hold. A valid source whose
+  numbers the model rounds is accepted: the document comes back with a
+  `*ProjectionError`, the rounded values have their exact numbers in
+  `SourceValues`, and the representability failure stays in `SourceLine` as a
+  model failure. A value beyond its Go type still leaves no model, and its
+  `*ConversionError`, now without an `ErrInvalidDocument` cause, is the only
+  cause of the error. Both match the new `ErrInexactProjection`, which
+  `*ConversionError` also matches in the state
+  `validation.ConversionUnrepresentable` without `SourceValues`. Without the
+  option strict loading rejects such sources as before. See
+  [API.md](API.md#projection-of-valid-sources).
+
 ## [0.2.2] - 2026-11-30
 
 ### Changed

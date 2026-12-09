@@ -177,6 +177,9 @@ type mxlLimits struct {
 	// infoset on this account, as DecodeAssessed does: DTD defaults reach the
 	// model and internal-subset entities expand. Ordinary decoding leaves it nil.
 	infoset *validation.Account
+	// values, when set with infoset, records the root document's exact
+	// numeric values for SourceValues.
+	values *sourceValueRecorder
 }
 
 type mxlContainer struct {

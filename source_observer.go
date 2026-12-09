@@ -459,9 +459,11 @@ type observingXMLSource struct {
 	decoder  *xml.Decoder
 	lexical  *sourceXMLTokenReader
 	observer *sourceFactObserver
-	failure  error
-	eof      bool
-	started  bool
+	// values, when set, records the exact numeric values for SourceValues.
+	values  *sourceValueRecorder
+	failure error
+	eof     bool
+	started bool
 }
 
 func (s *observingXMLSource) Token() (xml.Token, error) {
@@ -496,6 +498,12 @@ func (s *observingXMLSource) Token() (xml.Token, error) {
 			if errors.As(err, &unsupported) {
 				err = errors.Join(err, &UnsupportedRootError{Name: xml.Name{Space: unsupported.Name.Space, Local: unsupported.Name.Local}})
 			}
+			s.failure = err
+			return nil, err
+		}
+	}
+	if s.values != nil {
+		if err = s.values.observe(token, s.lexical.Metadata(), s.lexical.Summary().DTD.Unsupported); err != nil {
 			s.failure = err
 			return nil, err
 		}

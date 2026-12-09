@@ -362,6 +362,11 @@ func decodeMXLPackageContext(
 		return nil, err
 	}
 
+	if limits.values != nil {
+		if err := limits.values.setPackage(archive.rootFile.FullPath, rootFiles, archive.entries); err != nil {
+			return nil, err
+		}
+	}
 	document, err := archive.decodeDocument(ctx, limits)
 	if err != nil {
 		return nil, err
@@ -644,7 +649,11 @@ func decodeInfosetDocument(ctx context.Context, reader io.Reader, limits mxlLimi
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, lexical.Close()) }()
-	projected := &namespaceXMLTokenReader{source: xml.NewTokenDecoder(lexical), allowQualifiedAttribute: musicXMLQualifiedAttribute}
+	var source xmlTokenSource = xml.NewTokenDecoder(lexical)
+	if limits.values != nil {
+		source = &sourceValueTap{source: xml.NewTokenDecoder(lexical), lexical: lexical, values: limits.values}
+	}
+	projected := &namespaceXMLTokenReader{source: source, allowQualifiedAttribute: musicXMLQualifiedAttribute}
 	decoder := xml.NewTokenDecoder(projected)
 	if document, err = decodeProjectedDocument(decoder); err != nil {
 		return document, err

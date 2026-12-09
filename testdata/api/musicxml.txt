@@ -345,6 +345,12 @@ const MetalValueTamTam MetalValue = "tam tam"
 const MetalValueTamTamWithBeater MetalValue = "tam tam with beater"
 const MetalValueTriangle MetalValue = "triangle"
 const MetalValueVietnameseHat MetalValue = "Vietnamese hat"
+const ModelValueExact ModelValueState = "exact"
+const ModelValueNotConverted ModelValueState = "not-converted"
+const ModelValueOutOfRange ModelValueState = "out-of-range"
+const ModelValueRounded ModelValueState = "rounded"
+const ModelValueSubstituted ModelValueState = "substituted"
+const ModelValueUnlinked ModelValueState = "unlinked"
 const MusicXMLVersion untyped string = "4.0"
 const MuteBucket Mute = "bucket"
 const MuteCup Mute = "cup"
@@ -495,6 +501,27 @@ const ShowFretsNumbers ShowFrets = "numbers"
 const ShowTupletActual ShowTuplet = "actual"
 const ShowTupletBoth ShowTuplet = "both"
 const ShowTupletNone ShowTuplet = "none"
+const SourceFieldAmbiguous validation.Code = "owner-ambiguous"
+const SourceFieldDTDUnread validation.Code = "dtd-defaults-unread"
+const SourceFieldNotNumeric validation.Code = "not-a-numeric-field"
+const SourceFieldOwnerUnknown validation.Code = "owner-not-in-document"
+const SourceFieldValuesEdited validation.Code = "values-edited"
+const SourceLinkArchiveEntry SourceLinkState = "archive-entry"
+const SourceLinkExternal SourceLinkState = "external"
+const SourceLinkInvalid SourceLinkState = "invalid"
+const SourceLinkMissing SourceLinkState = "missing"
+const SourceLinkUnresolved SourceLinkState = "unresolved"
+const SourcePresenceAbsent SourcePresence = "absent"
+const SourcePresenceDTDDefault SourcePresence = "dtd-default"
+const SourcePresenceSchemaDefault SourcePresence = "schema-default"
+const SourcePresenceUnknown SourcePresence = "unknown"
+const SourcePresenceWritten SourcePresence = "written"
+const SourceValueDTDDefault SourceValueOrigin = "dtd-default"
+const SourceValueMaxDigits untyped int = 65536
+const SourceValueNotDecimal validation.Code = "lexical-not-decimal"
+const SourceValueNotInteger validation.Code = "lexical-not-integer"
+const SourceValueTooLong validation.Code = "exact-value-too-long"
+const SourceValueWritten SourceValueOrigin = "written"
 const StaffDivideSymbolDown StaffDivideSymbol = "down"
 const StaffDivideSymbolUp StaffDivideSymbol = "up"
 const StaffDivideSymbolUpDown StaffDivideSymbol = "up-down"
@@ -1165,6 +1192,7 @@ type ConversionError struct, field Cause error
 type ConversionError struct, field State validation.ConversionState
 type ConversionError struct, field order State Cause
 type ConversionError, method (*ConversionError) Error() string
+type ConversionError, method (*ConversionError) Is(target error) bool
 type ConversionError, method (*ConversionError) Unwrap() error
 type Credit struct, field Content CreditContents `xml:",any"`
 type Credit struct, field ID *string `xml:"id,attr,omitempty"`
@@ -1226,17 +1254,20 @@ type DecodeAssessmentOptions struct, comparable
 type DecodeAssessmentOptions struct, field Assessment *SourceOptions
 type DecodeAssessmentOptions struct, field Decode DecodeOptions
 type DecodeAssessmentOptions struct, field Lenient bool
-type DecodeAssessmentOptions struct, field order Decode Assessment Lenient
+type DecodeAssessmentOptions struct, field SourceValues bool
+type DecodeAssessmentOptions struct, field order Decode Assessment Lenient SourceValues
 type DecodeMXLAssessmentOptions struct, field Assessment MXLAssessmentOptions
 type DecodeMXLAssessmentOptions struct, field Lenient bool
-type DecodeMXLAssessmentOptions struct, field order Assessment Lenient
+type DecodeMXLAssessmentOptions struct, field SourceValues bool
+type DecodeMXLAssessmentOptions struct, field order Assessment Lenient SourceValues
 type DecodeMXLAssessmentOptions struct, not comparable
 type DecodeMXLResult struct, field Accepted bool
 type DecodeMXLResult struct, field Conversion validation.ConversionResult
 type DecodeMXLResult struct, field ModelLine validation.AssessmentBundle
 type DecodeMXLResult struct, field Package *MXLPackage
 type DecodeMXLResult struct, field SourceLine validation.AssessmentBundle
-type DecodeMXLResult struct, field order Package SourceLine ModelLine Conversion Accepted
+type DecodeMXLResult struct, field SourceValues *SourceValues
+type DecodeMXLResult struct, field order Package SourceLine ModelLine Conversion Accepted SourceValues
 type DecodeMXLResult struct, not comparable
 type DecodeOptions struct, comparable
 type DecodeOptions struct, field DTD *DTDOptions
@@ -1247,7 +1278,8 @@ type DecodeResult struct, field Conversion validation.ConversionResult
 type DecodeResult struct, field Document Document
 type DecodeResult struct, field ModelLine validation.Report
 type DecodeResult struct, field SourceLine validation.Report
-type DecodeResult struct, field order Document SourceLine ModelLine Conversion Accepted
+type DecodeResult struct, field SourceValues *SourceValues
+type DecodeResult struct, field order Document SourceLine ModelLine Conversion Accepted SourceValues
 type DecodeResult struct, not comparable
 type Defaults struct, field Appearance *Appearance `xml:"appearance,omitempty"`
 type Defaults struct, field ConcertScore *Empty `xml:"concert-score,omitempty"`
@@ -2727,6 +2759,7 @@ type ModelOptions struct, field Profile ModelProfile
 type ModelOptions struct, field order Profile Budgets Dictionaries Context
 type ModelProfile string
 type ModelProfile, method (ModelProfile) ID() validation.ProfileID
+type ModelValueState string
 type Mordent struct, comparable
 type Mordent struct, embedded EmptyTrillSound EmptyTrillSound
 type Mordent struct, field Approach *AboveBelow `xml:"approach,attr,omitempty"`
@@ -3403,6 +3436,10 @@ type Print struct, field StaffSpacing *Tenths `xml:"staff-spacing,attr,omitempty
 type Print struct, field SystemLayout *SystemLayout `xml:"system-layout,omitempty"`
 type Print struct, field order PageLayout SystemLayout StaffLayout MeasureLayout MeasureNumbering PartNameDisplay PartAbbreviationDisplay StaffSpacing NewSystem NewPage BlankPage PageNumber ID
 type Print struct, not comparable
+type ProjectionError struct, comparable
+type ProjectionError struct, field Rounded int
+type ProjectionError, method (*ProjectionError) Error() string
+type ProjectionError, method (*ProjectionError) Is(target error) bool
 type Release struct, comparable
 type Release struct, embedded Empty Empty
 type Release struct, field Offset *Divisions `xml:"offset,attr,omitempty"`
@@ -3753,6 +3790,23 @@ type SoundContent, method (SoundContent) MarshalXML(encoder *xml.Encoder, _ xml.
 type SoundContent, method (SoundContent) Value() any
 type SoundContents []SoundContent
 type SoundContents, method (*SoundContents) UnmarshalXML(decoder *xml.Decoder, start xml.StartElement) error
+type SourceField struct, field Effective validation.Evidence[validation.Atomic]
+type SourceField struct, field Presence SourcePresence
+type SourceField struct, field Reason validation.Code
+type SourceField struct, field Value *SourceValue
+type SourceField struct, field order Presence Value Effective Reason
+type SourceField struct, not comparable
+type SourceLink struct, comparable
+type SourceLink struct, field Element string
+type SourceLink struct, field Fragment string
+type SourceLink struct, field Href string
+type SourceLink struct, field Location validation.Location
+type SourceLink struct, field Node validation.NodeID
+type SourceLink struct, field Owner any
+type SourceLink struct, field State SourceLinkState
+type SourceLink struct, field Target string
+type SourceLink struct, field order Location Node Element Href State Target Fragment Owner
+type SourceLinkState string
 type SourceOptions struct, comparable
 type SourceOptions struct, field Budgets validation.Budgets
 type SourceOptions struct, field Context validation.ContextFamilies
@@ -3760,8 +3814,36 @@ type SourceOptions struct, field DTD *DTDOptions
 type SourceOptions struct, field Dictionaries *DictionaryOptions
 type SourceOptions struct, field Profile SourceProfile
 type SourceOptions struct, field order Profile Budgets DTD Dictionaries Context
+type SourcePresence string
 type SourceProfile string
 type SourceProfile, method (SourceProfile) ID() validation.ProfileID
+type SourceValue struct, field Attribute validation.QName
+type SourceValue struct, field Field string
+type SourceValue struct, field Kind validation.AtomicKind
+type SourceValue struct, field Lexical string
+type SourceValue struct, field Location validation.Location
+type SourceValue struct, field Measure int
+type SourceValue struct, field Model ModelValueState
+type SourceValue struct, field ModelPath string
+type SourceValue struct, field Node validation.NodeID
+type SourceValue struct, field Origin SourceValueOrigin
+type SourceValue struct, field Owner any
+type SourceValue struct, field Part int
+type SourceValue struct, field Type string
+type SourceValue struct, field Value validation.Evidence[validation.Atomic]
+type SourceValue struct, field order Location Node Attribute Part Measure Kind Type Origin Lexical Value Model Owner Field ModelPath
+type SourceValue struct, not comparable
+type SourceValueOrigin string
+type SourceValues struct, field Complete bool
+type SourceValues struct, field DTDDefaultsKnown bool
+type SourceValues struct, field Entry string
+type SourceValues struct, field Links []SourceLink
+type SourceValues struct, field Root string
+type SourceValues struct, field RootFiles []MXLRootFile
+type SourceValues struct, field Values []SourceValue
+type SourceValues struct, field order Root Entry RootFiles Values Links Complete DTDDefaultsKnown
+type SourceValues struct, not comparable
+type SourceValues, method (*SourceValues) Lookup(owner any, field string) SourceField
 type StaffDetails struct, field Capo *NonNegativeInteger `xml:"capo,omitempty"`
 type StaffDetails struct, field LineDetail []LineDetail `xml:"line-detail"`
 type StaffDetails struct, field Number *StaffNumber `xml:"number,attr,omitempty"`
@@ -4361,6 +4443,7 @@ var ErrDocumentTooDeep error
 var ErrEmptyDocument error
 var ErrEntityNestingLimit error
 var ErrIncompleteAssessment error
+var ErrInexactProjection error
 var ErrInvalidConfiguration error
 var ErrInvalidDecodeOptions error
 var ErrInvalidDocument error

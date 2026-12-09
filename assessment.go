@@ -38,6 +38,17 @@ type DecodeAssessmentOptions struct {
 	// dictionary import failure and invalid configuration. The model is
 	// assessed even after source findings, so both reports are complete.
 	Lenient bool
+	// SourceValues fills DecodeResult.SourceValues with the exact numeric
+	// values of the source, read from the same parse that builds the model.
+	// The reports, the conversion and the model stay those of the call
+	// without it. The source is then judged apart from its projection: a
+	// value the model cannot hold unchanged does not reject a valid source
+	// that SourceValues holds exactly. A document whose float64 fields round
+	// such values comes back, Accepted in the strict mode, with a
+	// *ProjectionError; a value beyond its Go type leaves only the
+	// *ConversionError. Both match ErrInexactProjection, not
+	// ErrInvalidDocument.
+	SourceValues bool
 }
 
 // DecodeResult preserves the reports of validation line 2 (SourceLine, the
@@ -57,8 +68,17 @@ type DecodeResult struct {
 	// Accepted reports that conversion succeeded and both the source and the
 	// model assessment were accepted. In the default strict mode Document is
 	// non-nil exactly when Accepted. In the lenient mode Document is also
-	// returned when Accepted is false.
+	// returned when Accepted is false. With SourceValues, line 2 accepts a
+	// valid source although the model rounds some of its values, and the
+	// returned error is then a *ProjectionError.
 	Accepted bool
+	// SourceValues holds the exact numeric values of the source when
+	// DecodeAssessmentOptions.SourceValues asks for them; nil otherwise or
+	// when the source could not be opened. It is returned with every result
+	// that read the source, including a rejection or a failed conversion, so
+	// a value the model rounds or cannot hold is still visible. Owner links
+	// are set only with a returned Document.
+	SourceValues *SourceValues
 }
 
 // ConversionError preserves a model-mapping failure independently of source
@@ -79,6 +99,12 @@ func (e *ConversionError) Error() string {
 		message += ": " + e.Cause.Error()
 	}
 	return message
+}
+
+// Is matches ErrInexactProjection in the state
+// validation.ConversionUnrepresentable: a value beyond its field's Go type.
+func (e *ConversionError) Is(target error) bool {
+	return e != nil && target == ErrInexactProjection && e.State == validation.ConversionUnrepresentable
 }
 
 // Unwrap preserves the original conversion cause for errors.Is and errors.As.
@@ -176,7 +202,7 @@ func DecodeAssessed(ctx context.Context, reader io.Reader, options DecodeAssessm
 		}
 		assessment.Assessment.Dictionaries = nil
 	}
-	return decodeValidated(ctx, reader, options.Decode, assessment, options.Lenient)
+	return decodeValidatedValues(ctx, reader, options.Decode, assessment, options.Lenient, options.SourceValues)
 }
 
 // decodeAssessedRun preserves the single source/parser owner for both the
@@ -206,6 +232,10 @@ func decodeAssessedRun(ctx context.Context, run *sourceAssessmentRun, loadModel 
 	} else {
 		result.Conversion.State = validation.ConversionConverted
 	}
+	var converted Document
+	if mapErr == nil {
+		converted = document
+	}
 	// Never ask the failed reflection decoder to resume. Only the independent,
 	// authoritative source owner can safely continue after UnmarshalXML unwinds.
 	sourceErr := run.source.failure
@@ -226,6 +256,17 @@ func decodeAssessedRun(ctx context.Context, run *sourceAssessmentRun, loadModel 
 	// operational failure, which no mode tolerates. The lenient mode still
 	// assesses the model after source findings, so that both reports exist.
 	acceptanceErr := sourceAcceptanceError(report)
+	// With SourceValues, a value the model cannot hold unchanged is a limit
+	// of the projection, not of the source: line 2 accepts the document when
+	// its representability failures are its only ones and SourceValues
+	// holds each such value exactly. The failures stay in the report.
+	if acceptanceErr != nil && run.source.values != nil && sourceErr == nil && run.source.eof {
+		if failures, ok := reportOnlyModelFailures(report); ok {
+			if run.source.values.accounts(failures) {
+				acceptanceErr = nil
+			}
+		}
+	}
 	// A conversion error that already wraps the source failure carries its
 	// text; joining the failure again would only repeat it.
 	joinedSourceErr := sourceErr
@@ -263,11 +304,71 @@ func decodeAssessedRun(ctx context.Context, run *sourceAssessmentRun, loadModel 
 	}
 	cleanupErr := modelTokens.close()
 	err = errors.Join(err, cleanupErr)
+	if values := run.source.values; values != nil {
+		var valuesErr error
+		result.SourceValues, valuesErr = values.finish(converted, err == nil, run.source.eof && run.source.failure == nil)
+		if result.SourceValues != nil {
+			values.resolveLinks()
+		}
+		err = errors.Join(err, valuesErr)
+	}
 	if err == nil {
 		result.Document = document
 		result.Accepted = accepted
+		if values := run.source.values; values != nil && result.SourceValues != nil {
+			err = sourceProjectionError(values)
+		}
 	}
 	return result, err
+}
+
+// sourceProjectionError reports the rounded values of a returned document.
+func sourceProjectionError(values *sourceValueRecorder) error {
+	if rounded := values.rounded(); rounded != 0 {
+		return &ProjectionError{Rounded: rounded}
+	}
+	return nil
+}
+
+// reportOnlyModelFailures reports that failed model-category decisions are
+// the only reason report is not satisfied, and counts them. In a source
+// report they are the representability rule's failures, one per element.
+func reportOnlyModelFailures(report validation.Report) (uint64, bool) {
+	failures := report.ModelFailures
+	if failures == 0 || report.BlockingProblems < failures {
+		return 0, false
+	}
+	report.BlockingProblems -= failures
+	report.ModelFailures = 0
+	return failures, report.Satisfied()
+}
+
+// bundleOnlyModelFailures is reportOnlyModelFailures for every report of a
+// complete bundle: the package report and each resource's. It returns 0
+// when another failure, or none, leaves the bundle unsatisfied.
+func bundleOnlyModelFailures(bundle validation.AssessmentBundle) uint64 {
+	if !bundle.EnumerationComplete() {
+		return 0
+	}
+	if _, failed := bundle.Failure(); failed {
+		return 0
+	}
+	var failures uint64
+	reports := []validation.Report{bundle.PackageReport()}
+	for _, report := range bundle.Resources() {
+		reports = append(reports, report)
+	}
+	for _, report := range reports {
+		if report.Satisfied() {
+			continue
+		}
+		n, ok := reportOnlyModelFailures(report)
+		if !ok {
+			return 0
+		}
+		failures += n
+	}
+	return failures
 }
 
 type sourceAssessmentConfig struct {

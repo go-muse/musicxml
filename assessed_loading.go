@@ -63,6 +63,12 @@ func requireDictionaryRelations(dictionaries DictionaryOptions, required []valid
 // the lenient mode. Inspect/Assess entry points continue to use their explicit
 // profile contracts.
 func decodeValidated(ctx context.Context, reader io.Reader, decode DecodeOptions, options *dictionaryAssessmentOptions, lenient bool) (result DecodeResult, err error) {
+	return decodeValidatedValues(ctx, reader, decode, options, lenient, false)
+}
+
+// decodeValidatedValues is decodeValidated that can also record the source's
+// exact numeric values, from the same pass.
+func decodeValidatedValues(ctx context.Context, reader io.Reader, decode DecodeOptions, options *dictionaryAssessmentOptions, lenient, sourceValues bool) (result DecodeResult, err error) {
 	result.Conversion.State = validation.ConversionIncomplete
 	if err = assessmentContext(ctx, "canceled-before-source"); err != nil {
 		return result, err
@@ -87,6 +93,15 @@ func decodeValidated(ctx context.Context, reader io.Reader, decode DecodeOptions
 			result.SourceLine = run.startupReport
 		}
 		return result, startErr
+	}
+	if sourceValues {
+		recorder, valuesErr := newSourceValueRecorder(run.account, run.documentID, "")
+		if valuesErr != nil {
+			result.SourceLine, _ = run.finish(valuesErr)
+			return result, valuesErr
+		}
+		defer recorder.release()
+		run.source.values = recorder
 	}
 	return decodeAssessedRun(ctx, run, func() (assessmentRunConfig, error) {
 		return assessedModelLine(ctx, normalized, sourceConfig.Account)

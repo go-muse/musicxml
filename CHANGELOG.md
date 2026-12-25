@@ -7,6 +7,20 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-25
+
+### Changed
+
+- **XML and MXL validation.** The validator skips redundant rule calls,
+  reuses layout and timing data, and allocates fewer temporary objects
+  during XSD matching. Assessed MXL loading reuses the archive bytes
+  already read. The default validation strategy and resource limits
+  are unchanged.
+- In [benchmarks against v0.2.3](https://github.com/go-muse/musicxml/issues/95#issuecomment-8073774266),
+  warm strict XML loading took 18–19% less time and allocated 7–8% fewer
+  bytes on Pitches, MozartTrio and MozaChloSample. Warm strict MXL loading
+  took 15–16% less time on the same scores.
+
 ## [0.2.3] - 2026-12-25
 
 ### Added
@@ -1331,7 +1345,8 @@ The option types `DictionaryAssessmentOptions`,
 - The MXL fuzz target includes the realistic compressed corpus fixture and
   accepts inputs up to 64 KiB.
 
-[Unreleased]: https://github.com/go-muse/musicxml/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/go-muse/musicxml/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/go-muse/musicxml/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/go-muse/musicxml/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/go-muse/musicxml/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/go-muse/musicxml/compare/v0.2.0...v0.2.1

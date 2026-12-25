@@ -592,7 +592,7 @@ func (s *Session) releaseSettledNodeFacts(n *factNode) {
 	if s.facts == nil || n == s.root || s.nodeCount == 0 || (s.schema != nil && s.schema.active != nil && s.schema.active.assembly != AssemblyMusicXML) {
 		return
 	}
-	directScalarFree := s.catalog != nil && s.catalog.directScalarFree(s.profile.ID)
+	directScalarFree := s.catalog != nil && s.directScalarFree
 	releaseAttrLexemes := s.schema != nil && !s.schema.keepTyped
 	if n.lexemeRetainedBytes > 0 {
 		s.releaseFactBytes(int64(n.lexemeRetainedBytes))
@@ -680,7 +680,7 @@ func (s *Session) publishSchemaFacts(ctx context.Context, n *factNode, use xsd.U
 		return err
 	}
 	n.header.Declaration, n.header.Type = ownedDeclaration, ownedType
-	fullScalar := n == s.root || state.active.assembly != AssemblyMusicXML || s.nodeCount == 0 || s.catalog == nil || !s.catalog.directScalarFree(s.profile.ID)
+	fullScalar := n == s.root || state.active.assembly != AssemblyMusicXML || s.nodeCount == 0 || s.catalog == nil || !s.directScalarFree
 	if s.profile.Target != TargetModel {
 		if fullScalar {
 			scalar, err := s.schemaAtomic(ctx, state.run.Scalar(binding))

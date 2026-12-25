@@ -1,58 +1,60 @@
 package musicxml
 
 import (
-	"context"
-	"os"
-	"strings"
 	"testing"
 
 	"github.com/go-muse/musicxml/validation"
 )
 
-// Real official input complements the two synthetic sizes. These diagnostics
-// use explicit finite budgets and do not change defaults or close B5-PERF-01.
+// Measure the model walk and context session with a precompiled engine.
+// Charged context facts measure work even when no records are retained.
 func BenchmarkContextReaderReview(b *testing.B) {
-	mozart, err := os.ReadFile("testdata/official/MozartTrio.musicxml")
-	if err != nil {
-		b.Fatal(err)
-	}
-	for _, tc := range []struct{ name, source string }{{"MozartTrio", string(mozart)}, {"notes100", independentTimelineScore(100, false, "1")}, {"notes1000", independentTimelineScore(1000, false, "1")}} {
-		b.Run(tc.name, func(b *testing.B) {
-			doc, err := Decode(strings.NewReader(tc.source))
-			if err != nil {
-				b.Fatal(err)
-			}
-			engine, err := newContextAssessmentEngine()
-			if err != nil {
-				b.Fatal(err)
-			}
-			run := func() {
-				account, e := validation.NewBudgetAccount(validation.Budgets{MaxRuleSteps: 1 << 34, MaxBufferedBytes: 512 << 20})
-				if e != nil {
-					b.Fatal(e)
+	for _, tc := range []struct {
+		name   string
+		source []byte
+	}{
+		{"MozartTrio", benchmarkRead(b, "testdata/official/MozartTrio.musicxml")},
+		{"notes100", []byte(independentTimelineScore(100, false, "1"))},
+		{"notes1000", []byte(independentTimelineScore(1000, false, "1"))},
+	} {
+		for _, retain := range benchmarkRetention {
+			b.Run(tc.name+"/"+retain.name, func(b *testing.B) {
+				doc := benchmarkDecode(b, tc.source)
+				engine, err := newContextAssessmentEngine()
+				if err != nil {
+					b.Fatal(err)
 				}
-				session, e := engine.Begin(context.Background(), validation.RunOptions{Profile: ProfileModelContext.ID(), DocumentID: modelDocumentID, Account: account})
-				if e != nil {
-					b.Fatal(e)
+				ctx := b.Context()
+				var account *validation.Account
+				var records int
+				benchmarkValidation(b, func() {
+					account, err = validation.NewBudgetAccount(benchmarkThroughputBudgets())
+					if err != nil {
+						b.Fatal(err)
+					}
+					session, err := engine.Begin(ctx, validation.RunOptions{Profile: ProfileModelContext.ID(), DocumentID: modelDocumentID, Account: account, Context: retain.mask})
+					if err != nil {
+						b.Fatal(err)
+					}
+					if _, err := walkModel(ctx, doc, session, account, modelDocumentID, modelWalkOptions{}); err != nil {
+						b.Fatal(err)
+					}
+					r, err := session.Finish(ctx, validation.Completion{InputComplete: true, Syntax: validation.SyntaxNotAssessed})
+					checkBenchmarkReport(b, r, err, ProfileModelContext.ID(), retain.mask != 0)
+					records = len(r.Context)
+				})
+				steps, err := account.Usage(validation.BudgetRuleSteps)
+				if err != nil {
+					b.Fatal(err)
 				}
-				_, e = walkModel(context.Background(), doc, session, account, modelDocumentID, modelWalkOptions{})
-				if e != nil {
-					b.Fatal(e)
+				facts, err := account.Usage(validation.BudgetContextFacts)
+				if err != nil || facts == 0 {
+					b.Fatalf("context facts = %d, err = %v", facts, err)
 				}
-				r, e := session.Finish(context.Background(), validation.Completion{InputComplete: true, Syntax: validation.SyntaxNotAssessed})
-				if e != nil {
-					b.Fatal(e)
-				}
-				steps, _ := account.Usage(validation.BudgetRuleSteps)
 				b.ReportMetric(float64(steps), "rule-steps/op")
-				b.ReportMetric(float64(len(r.Context)), "records/op")
-			}
-			run()
-			b.ReportAllocs()
-			b.ResetTimer()
-			for b.Loop() {
-				run()
-			}
-		})
+				b.ReportMetric(float64(facts), "context-facts/op")
+				b.ReportMetric(float64(records), "retained-records/op")
+			})
+		}
 	}
 }

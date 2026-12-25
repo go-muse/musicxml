@@ -223,13 +223,15 @@ func orderedPositions(seen map[int]bool, c *Context) []int {
 	return positions
 }
 
-// Most score states have zero or one endpoint. Promote only actual
-// alternatives to a map. Multiple-endpoint slices are privately owned;
-// single endpoints share only the matcher's immutable position array.
+// Keep short runs of alternatives (e.g. optional children) on the stack.
+// Charge the same scratch allowances as a map from the second endpoint
+// onward, even if the set never grows large enough to need one.
 type ParticlePositionSet struct {
 	First    int
 	HasFirst bool
 	Many     map[int]bool
+	extra    [3]int
+	nextra   int
 }
 
 func (s *ParticlePositionSet) Add(position int) { s.add(position, nil) }
@@ -244,15 +246,49 @@ func (s *ParticlePositionSet) add(position int, c *Context) {
 			c.scratch(32)
 		}
 		s.Many[position] = true
-	} else if position != s.First {
+		return
+	}
+	if position == s.First {
+		return
+	}
+	for _, other := range s.extra[:s.nextra] {
+		if position == other {
+			return
+		}
+	}
+	if s.nextra == 0 {
 		c.scratch(128)
-		s.Many = map[int]bool{s.First: true, position: true}
+	} else {
+		c.scratch(32)
+	}
+	if s.nextra < len(s.extra) {
+		s.extra[s.nextra] = position
+		s.nextra++
+		return
+	}
+	s.Many = map[int]bool{s.First: true, position: true}
+	for _, other := range s.extra {
+		s.Many[other] = true
 	}
 }
 
 func (s *ParticlePositionSet) Ordered(m *ParticleMatcher) []int {
 	if s.Many != nil {
 		return orderedPositions(s.Many, m.Context)
+	}
+	if s.nextra > 0 {
+		// Memo entries can outlive the set. Give each its own sorted slice.
+		c := m.Context
+		c.scratch(c.size(int64(s.nextra+1), 8))
+		positions := make([]int, s.nextra+1)
+		c.step(1)
+		positions[0] = s.First
+		for i, other := range s.extra[:s.nextra] {
+			c.step(1)
+			positions[i+1] = other
+		}
+		sortPositions(positions, c)
+		return positions
 	}
 	if s.HasFirst {
 		return m.Singleton(s.First)

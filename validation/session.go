@@ -850,17 +850,28 @@ func (s *Session) CloseNode(ctx context.Context, end NodeEnd) error {
 		// Binding traverses every closed source node before any exact selector
 		// can cache an unavailable result. Evaluate in schema witness order.
 		keys := s.catalog.orders[s.profile.ID]
+		documents := s.catalog.documentRules[s.profile.ID]
 		for i, id := range s.sequence {
+			subject := s.node(id)
 			for k, key := range keys {
+				// Document rules produce no decision away from the root.
+				// Keep the full order for the remaining finding keys.
+				if subject != s.root && documents != nil && documents[k] {
+					continue
+				}
 				s.accumulator.at = nodeRuleKey(i, k, len(keys))
-				if err := s.evaluate(ctx, s.node(id), key, false); err != nil {
+				if err := s.evaluate(ctx, subject, key, false); err != nil {
 					return s.fail(err)
 				}
 			}
 		}
 		return nil
 	}
-	for _, key := range s.catalog.orders[s.profile.ID] {
+	documents := s.catalog.documentRules[s.profile.ID]
+	for k, key := range s.catalog.orders[s.profile.ID] {
+		if n != s.root && documents != nil && documents[k] {
+			continue
+		}
 		if err := s.evaluate(ctx, n, key, false); err != nil {
 			return s.fail(err)
 		}
@@ -955,7 +966,20 @@ func (s *Session) finishWithOwnership(ctx context.Context, end Completion, snaps
 					break
 				}
 			}
+			// Only settled Pass/NotApplicable slots prove that evaluation
+			// would immediately return. Read them after window settlement.
+			// Preserve every observed call, including no-ops, under the hook.
+			settled := s.successful[phase.rule]
+			document := s.catalog.rules[phase.rule].Scope == ScopeDocument
 			for trigger, id := range s.sequence {
+				if finishObserver == nil {
+					if document && s.root != nil && id != s.root.header.ID {
+						continue
+					}
+					if settled.get(id) != 0 {
+						continue
+					}
+				}
 				s.accumulator.at = findingKey{stage: stagePhases, phase: phaseIndex, trigger: int64(trigger)}
 				n := s.node(id)
 				if !n.closed {

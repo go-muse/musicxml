@@ -186,7 +186,11 @@ func newDocumentDecoder(
 		return nil, xml.StartElement{}, err
 	}
 
-	decoder, err := newDepthLimitedXMLDecoder(ctx, reader, maxDepth, options.DTD)
+	// Ordinary decoding uses the grammar-only stream with a restricted
+	// external subset. It owns no assessment account or DTD store.
+	source, err := newXMLSource(reader, sourceXMLConfig{
+		Context: ctx, MaxDepth: maxDepth, DTD: newSourceDTDResolver(options.DTD),
+	})
 	if err != nil {
 		return nil, xml.StartElement{}, fmt.Errorf(
 			"musicxml: initialize XML decoder: %w",
@@ -194,10 +198,7 @@ func newDocumentDecoder(
 		)
 	}
 
-	decoder = xml.NewTokenDecoder(&namespaceXMLTokenReader{
-		source:                  decoder,
-		allowQualifiedAttribute: musicXMLQualifiedAttribute,
-	})
+	decoder := xml.NewTokenDecoder(source.musicXMLTokens())
 
 	start, err := readRoot(decoder)
 	if err != nil {

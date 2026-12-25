@@ -31,20 +31,6 @@ const profileSourceInternalDTDDictionaries = validation.ProfileID(ProfileSourceI
 
 var sourceCompositionEngine = sync.OnceValues(buildSourceCompositionEngine)
 
-// Closed policy, rather than profile-name matching, elects parser capabilities.
-func sourceDTDPolicy(id validation.ProfileID) (internal, declarations, lexical bool) {
-	switch id {
-	case profileSourceInternalDTD:
-		return true, false, false
-	case profileSourceInternalDTDLocal:
-		return true, true, false
-	case profileSourceInternalDTDLinks, profileSourceInternalDTDDictionaries, profileSourceInternalDTDContainer, profileSourceInternalDTDSoundsDictionaries, profileSourceSemantics, profileSourceLine:
-		return true, true, true
-	default:
-		return false, false, false
-	}
-}
-
 func compositionProfileCopy(p validation.Profile) validation.Profile {
 	p.Required = append([]validation.RuleKey(nil), p.Required...)
 	p.Support = append([]validation.RuleSupport(nil), p.Support...)

@@ -1,7 +1,6 @@
 package musicxml
 
 import (
-	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -12,18 +11,6 @@ import (
 	"github.com/go-muse/musicxml/validation"
 )
 
-type sourceXMLConfig struct {
-	Context                 context.Context
-	Account                 *validation.Account
-	MaxDepth                int
-	ByteOwner               sourceByteOwner
-	InternalDTD             bool
-	CaptureAttributeLexical bool
-	CaptureDTDIDs           bool
-	// DTD resolves a DOCTYPE external subset from bundled or caller DTDs.
-	// Nil leaves every external subset unread.
-	DTD *sourceDTDResolver
-}
 type sourceXMLAttribute struct {
 	NameSpan, ValueSpan  sourceXMLSpan
 	NamespaceDeclaration bool

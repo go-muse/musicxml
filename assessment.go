@@ -211,7 +211,7 @@ func decodeAssessedRun(ctx context.Context, run *sourceAssessmentRun, loadModel 
 	result.Conversion.State = validation.ConversionIncomplete
 	// The mapping decoder only receives namespace-neutral projected elements and
 	// the existing allowlisted expanded attributes. Its namespace table is empty.
-	projected := &namespaceXMLTokenReader{source: run.source, allowQualifiedAttribute: musicXMLQualifiedAttribute}
+	projected := run.source.musicXMLTokens()
 	modelTokens := &assessedModelTokenReader{source: projected, account: run.account, ctx: ctx, observer: run.source.observer}
 	document, mapErr := decodeProjectedDocument(xml.NewTokenDecoder(modelTokens))
 	var conversionErr error
@@ -395,7 +395,8 @@ func newSourceAssessmentRun(ctx context.Context, reader io.Reader, decode Decode
 	if nilValue(reader) {
 		return nil, ErrNilReader
 	}
-	if _, err := decode.xmlDepth(); err != nil {
+	maxDepth, err := decode.xmlDepth()
+	if err != nil {
 		return nil, err
 	}
 	if assessment == nil {
@@ -410,7 +411,7 @@ func newSourceAssessmentRun(ctx context.Context, reader io.Reader, decode Decode
 		return nil, err
 	}
 	config := &sourceAssessmentConfig{assessmentRunConfig: assessmentRunConfig{Account: account, DocumentID: sourceDocumentID, Profile: assessment.Profile, Engine: engine, DTD: assessment.DTD, Context: assessment.Context}, ByteOwner: sourceBytesPrimary}
-	return newSourceAssessmentRunWithConfig(ctx, reader, decode, config, converting)
+	return startLegacySourceRun(ctx, reader, maxDepth, decode.DTD, config, converting)
 }
 
 // Source assessment always requires an existing account and an explicit selected
@@ -426,6 +427,11 @@ func newSourceAssessmentRunWithConfig(ctx context.Context, reader io.Reader, dec
 	if err != nil {
 		return nil, err
 	}
+	return startLegacySourceRun(ctx, reader, maxDepth, decode.DTD, config, converting)
+}
+
+// startLegacySourceRun receives the validated decode depth from its caller.
+func startLegacySourceRun(ctx context.Context, reader io.Reader, maxDepth int, dtd *DTDOptions, config *sourceAssessmentConfig, converting bool) (*sourceAssessmentRun, error) {
 	if config == nil {
 		return nil, &validation.ConfigurationError{Field: "source assessment config", Reason: "must not be nil"}
 	}
@@ -435,56 +441,55 @@ func newSourceAssessmentRunWithConfig(ctx context.Context, reader io.Reader, dec
 	if err := config.ByteOwner.validate(); err != nil {
 		return nil, err
 	}
-	run := &sourceAssessmentRun{ctx: ctx, account: config.Account, documentID: config.DocumentID, entry: config.Entry}
-	// Ordinary inspection has no decode/model depth contract. A resource
-	// adapter can deliberately supply its separate MXL XML-depth cap.
-	if !converting {
-		maxDepth = config.XMLDepth
-	} else if config.XMLDepth > 0 && config.XMLDepth < maxDepth {
-		maxDepth = config.XMLDepth
+	settings, observe := legacySourceXML(ctx, config, maxDepth, dtd, converting)
+	return startObservedXML(reader, settings, config.assessmentRunConfig, observe)
+}
+
+// startObservedXML binds a preflighted session to an explicit XML policy.
+// Only evidence publication depends on the session. The scanner, its limits
+// and the conversion projection are the same as for an unobserved source.
+func startObservedXML(reader io.Reader, settings sourceXMLConfig, config assessmentRunConfig, observe sourceObservation) (*sourceAssessmentRun, error) {
+	if settings.Account == nil || settings.Account != config.Account {
+		return nil, &validation.ConfigurationError{Field: "Account", Reason: "XML processing and assessment must share one account"}
 	}
-	run.session, err = config.assessmentRunConfig.begin(ctx)
+	session, err := config.begin(settings.Context)
 	if err != nil {
 		return nil, err
 	}
+	run := &sourceAssessmentRun{ctx: settings.Context, account: settings.Account, session: session, documentID: config.DocumentID, entry: config.Entry}
 	fail := func(cause error) (*sourceAssessmentRun, error) {
 		report, finishErr := run.finish(cause)
 		run.startupReport = report
 		return run, errors.Join(cause, finishErr)
 	}
-	internalDTD, sourceDeclarations, captureAttributeLexical := sourceDTDPolicy(config.Profile)
-	sourceDTDIDs := validationEngineSourceDTDIDsSelected(config.Engine, config.Profile)
-	// Profiles that read DTD declarations also read a bundled or caller
-	// external subset; the others keep reporting it as unread.
-	var dtd *sourceDTDResolver
-	if internalDTD {
-		options := decode.DTD
-		if options == nil {
-			options = config.DTD
-		}
-		dtd = newSourceDTDResolver(options)
-	}
-	lexical, err := newSourceXMLTokenReader(reader, sourceXMLConfig{Context: ctx, Account: run.account, MaxDepth: maxDepth, ByteOwner: config.ByteOwner, InternalDTD: internalDTD, CaptureAttributeLexical: captureAttributeLexical, CaptureDTDIDs: sourceDTDIDs, DTD: dtd})
+	run.source, err = newXMLSource(reader, settings)
 	if err != nil {
 		return fail(err)
 	}
-	run.source = &observingXMLSource{ctx: ctx, lexical: lexical, decoder: xml.NewTokenDecoder(lexical)}
-	run.source.observer, err = newSourceFactObserverWithIdentity(ctx, run.session, run.account, run.documentID, run.entry)
-	if err != nil {
+	if err := run.attachObserver(config, observe); err != nil {
 		return fail(err)
 	}
-	run.source.observer.sourceDeclarations = sourceDeclarations
-	run.source.observer.sourceDTDIDs = sourceDTDIDs
-	run.source.observer.captureAttributeLexical = captureAttributeLexical
-	if internalDTD {
+	return run, nil
+}
+
+func (run *sourceAssessmentRun) attachObserver(config assessmentRunConfig, observe sourceObservation) error {
+	var err error
+	run.source.observer, err = newSourceFactObserverWithIdentity(run.ctx, run.session, run.account, run.documentID, run.entry)
+	if err != nil {
+		return err
+	}
+	run.source.observer.sourceDeclarations = observe.declarations
+	run.source.observer.sourceDTDIDs = observe.dtdIDs
+	run.source.observer.captureAttributeLexical = observe.lexical
+	if observe.origins {
 		const originBridgeBytes = 512
 		if err := run.account.Charge(validation.BudgetBufferedBytes, originBridgeBytes); err != nil {
-			return fail(err)
+			return err
 		}
 		run.source.observer.retained += originBridgeBytes
 		run.source.observer.origins = &sourceOriginObserver{engine: config.Engine, session: run.session, profile: config.Profile}
 	}
-	return run, nil
+	return nil
 }
 
 func (r *sourceAssessmentRun) drain() error {

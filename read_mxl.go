@@ -89,6 +89,13 @@ func ReadMXL(ctx context.Context, r io.Reader, opts MXLReadOptions) (result MXLR
 	if err != nil {
 		return result, err
 	}
+	// Apply the requested verdict to every operational return, including
+	// failures before the archive is complete enough to start a graph.
+	if opts.RequireValid {
+		defer func() {
+			err = errors.Join(err, result.Acceptance.requiredError(true))
+		}()
+	}
 	// Use the bounded archive reader even without a graph. Compressed input
 	// is charged once. Expansion is bounded separately by the MXL caps.
 	input, err := newMXLAssessmentArchive(ctx, opts.MXL, settings.Account)
@@ -115,7 +122,7 @@ func ReadMXL(ctx context.Context, r io.Reader, opts MXLReadOptions) (result MXLR
 	err = errors.Join(convErr, sourceErr, modelErr)
 	if convErr != nil || ctx.Err() != nil {
 		result.unbind()
-		return result, errors.Join(err, ctx.Err(), result.Acceptance.requiredError(opts.RequireValid))
+		return result, errors.Join(err, ctx.Err())
 	}
 	result.Package = pkg
 	if result.Acceptance != AcceptanceUnchecked {
@@ -131,7 +138,7 @@ func ReadMXL(ctx context.Context, r io.Reader, opts MXLReadOptions) (result MXLR
 			err = errors.Join(err, fmt.Errorf("musicxml: entry %q: %w", resource.Entry, resource.Projection))
 		}
 	}
-	return result, errors.Join(err, result.Acceptance.requiredError(opts.RequireValid))
+	return result, err
 }
 
 func (o *MXLReadOptions) prepare(ctx context.Context) (sourceXMLConfig, error) {

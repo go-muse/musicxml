@@ -93,12 +93,27 @@ func TestWindowConsumersOnCorpus(t *testing.T) {
 	documents, adoptedDocuments, adopted, dropped := 0, 0, 0, 0
 	failed := map[string]int{}
 	var steps, bufferedSteps int64
-	for i := 0; i < len(files); i += windowedStride() {
+	// The aggregate measures every window provider. Every twelfth file
+	// overrepresents the cost of spans, repeats and navigation relative to
+	// performance savings. Include the whole normal sample even in short
+	// runs, retaining every twelfth file and the exhaustive stride of one.
+	stride := min(windowedStride(), 4)
+	controls := map[string]bool{
+		"testdata/corpus/musicxml-test-suite/03e-Rhythm-SecondaryBeamBreaks.musicxml": false,
+		"testdata/corpus/musicxml-test-suite/23c-Tuplet-Display-NonStandard.xml":      false,
+		"testdata/corpus/musicxml-test-suite/32a-Notations.xml":                       false,
+	}
+	for i := 0; i < len(files); i += stride {
 		data, err := os.ReadFile(files[i])
 		if err != nil {
 			t.Fatal(err)
 		}
 		run := windowConsumerRuns(t, "source", data, nil, true)
+		path := filepath.ToSlash(files[i])
+		if _, control := controls[path]; control {
+			checkWindowConsumerCost(t, path, data, run)
+			controls[path] = true
+		}
 		if run.adopted+run.dropped == 0 {
 			continue
 		}
@@ -111,20 +126,58 @@ func TestWindowConsumersOnCorpus(t *testing.T) {
 		}
 		adoptedDocuments++
 		buffered := windowConsumerRuns(t, "source", data, nil, false)
-		if buffered.facts != run.facts {
-			t.Errorf("%s: %d context facts buffered, %d windowed", files[i], buffered.facts, run.facts)
-		}
+		checkWindowConsumerPair(t, path, run, buffered)
 		steps += run.steps
 		bufferedSteps += buffered.steps
+	}
+	// Corpus additions can shift a control off the stride. Still exercise
+	// it independently, without changing the aggregate sample.
+	for path, checked := range controls {
+		if checked {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkWindowConsumerCost(t, path, data, windowConsumerRuns(t, "source", data, nil, true))
 	}
 	t.Logf("%d documents with provisional decisions, %d adopted (%d decisions), %d decisions dropped by %v; adopted runs take %d rule steps, buffered %d", documents, adoptedDocuments, adopted, dropped, failed, steps, bufferedSteps)
 	if documents == 0 || 10*adoptedDocuments < 9*documents {
 		t.Fatalf("%d of %d documents adopted their provisional decisions", adoptedDocuments, documents)
 	}
-	// Adopting costs far less than deciding again: the windowed runs take
-	// under a hundredth more steps than the buffered ones.
+	// Bound the total overhead of the windowed strategy on adopted runs.
 	if 100*steps > 101*bufferedSteps {
 		t.Fatalf("adopted runs take %d rule steps, buffered %d", steps, bufferedSteps)
+	}
+}
+
+func checkWindowConsumerPair(t *testing.T, path string, run, control windowConsumerRun) {
+	t.Helper()
+	if run.account == nil || control.account == nil || run.account == control.account {
+		t.Fatalf("%s: expected distinct Finish accounts", path)
+	}
+	if run.facts != control.facts {
+		t.Errorf("%s: %d context facts in control, %d windowed", path, control.facts, run.facts)
+	}
+	if run.report != control.report {
+		t.Errorf("%s: reports differ at %s", path, windowedDifference(control.report, run.report))
+	}
+}
+
+// Isolate consumer adoption on the three largest positive deltas in the
+// original short sample. All other providers stay windowed on both sides.
+func checkWindowConsumerCost(t *testing.T, path string, data []byte, on windowConsumerRun) {
+	t.Helper()
+	defer validationSetWindowConsumersOff(validationSetWindowConsumersOff(true))
+	off := windowConsumerRuns(t, "source", data, nil, true)
+	checkWindowConsumerPair(t, path, on, off)
+	if on.adopted == 0 || on.dropped != 0 || off.adopted+off.dropped != 0 {
+		t.Fatalf("%s: adopted/dropped with consumers %d/%d, without %d/%d", path, on.adopted, on.dropped, off.adopted, off.dropped)
+	}
+	t.Logf("%s: %d adopted, %d facts, rule steps with consumers %d, without %d", path, on.adopted, on.facts, on.steps, off.steps)
+	if 100*on.steps > 101*off.steps {
+		t.Fatalf("%s: consumer adoption exceeds 1%% overhead: %d vs %d", path, on.steps, off.steps)
 	}
 }
 

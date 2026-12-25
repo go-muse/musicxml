@@ -29,21 +29,29 @@ func evaluateContextPerformance(ctx context.Context, s *Session, _ *factNode, ke
 	if err != nil {
 		return Decision{}, false, err
 	}
+	var scratch performanceScratch
 	for _, id := range s.sequence {
 		if !r.step(1) {
 			break
 		}
-		if err := performanceProjectNode(ctx, s, sr, r, key, service, adviceIndex, &swingHistory, &partOrder, s.node(id)); err != nil {
+		if err := scratch.projectNode(ctx, s, sr, r, key, service, adviceIndex, &swingHistory, &partOrder, s.node(id)); err != nil {
 			return Decision{}, false, err
 		}
 	}
 	return Decision{Outcome: OutcomePass}, false, r.err
 }
 
-// performanceProjectNode projects one node in the order shared by the buffered
+// performanceScratch belongs to one projection loop. The publication gate
+// clones each selected timing payload before returning, including provisional
+// window results. Scalar-only loops never need a timing record.
+type performanceScratch struct {
+	timing *TimingContextResult
+}
+
+// projectNode projects one node in the order shared by the buffered
 // provider and a closed measure window. The window marks its publication as
 // provisional through performanceStash; no report result is visible there.
-func performanceProjectNode(ctx context.Context, s *Session, sr *stateReader, r *contextReader, key RuleKey, service *timelineService, adviceIndex *performanceAdviceIndex, swingHistory *performanceSwingHistory, partOrder *int64, n *factNode) error {
+func (scratch *performanceScratch) projectNode(ctx context.Context, s *Session, sr *stateReader, r *contextReader, key RuleKey, service *timelineService, adviceIndex *performanceAdviceIndex, swingHistory *performanceSwingHistory, partOrder *int64, n *factNode) error {
 	elements, attributes := r.roles(n), r.attributeRoles(n)
 	if r.err != nil {
 		return r.err
@@ -72,26 +80,31 @@ func performanceProjectNode(ctx context.Context, s *Session, sr *stateReader, r 
 		performanceLocalRoles(r, key, n, nil, roles)
 		return r.err
 	}
-	var out TimingContextResult
+	if scratch.timing == nil {
+		scratch.timing = new(TimingContextResult)
+	}
+	out := scratch.timing
+	// Drop nested slices, causes and values before the next node or window.
+	defer func() { *out = TimingContextResult{} }()
 	publish := false
 	if available {
 		var err error
-		out, publish, err = performanceTimelineFact(ctx, s, service, adviceIndex, n)
+		*out, publish, err = performanceTimelineFact(ctx, s, service, adviceIndex, n)
 		if err != nil {
 			return err
 		}
 		if publish {
-			if err = performanceEffectiveState(ctx, s, service, &out); err != nil {
+			if err = performanceEffectiveState(ctx, s, service, out); err != nil {
 				return err
 			}
 		}
 	}
 	if !publish && roles.timing() {
-		out = newTimingContext(timingKindPerformance)
+		*out = newTimingContext(timingKindPerformance)
 	}
 	if roles.has(performanceNote) {
 		if !publish {
-			performanceUnavailableEvent(s, key, &out)
+			performanceUnavailableEvent(s, key, out)
 		}
 		publish = true
 		out.Kind = TimingKindNote
@@ -99,8 +112,8 @@ func performanceProjectNode(ctx context.Context, s *Session, sr *stateReader, r 
 		out.Cue = performancePresence(cue, c)
 		grace, g := r.child(n, "perf-grace")
 		out.Grace = performancePresence(grace, g)
-		performanceWrittenPitch(r, n, &out)
-		performanceNoteSwing(r, service, swingHistory, n, &out)
+		performanceWrittenPitch(r, n, out)
+		performanceNoteSwing(r, service, swingHistory, n, out)
 	}
 	if roles.has(performanceSound) {
 		if !publish {
@@ -156,20 +169,20 @@ func performanceProjectNode(ctx context.Context, s *Session, sr *stateReader, r 
 		out.BendNegativeSatisfied = proof.Satisfied
 		storePerformanceBend(r, key, n, proof)
 	}
-	if roles.has(performanceStateRole) && performanceLocalState(r, sr, n, &out, partOrder) {
+	if roles.has(performanceStateRole) && performanceLocalState(r, sr, n, out, partOrder) {
 		publish = true
 	}
-	if performanceLocalRoles(r, key, n, &out, roles) {
+	if performanceLocalRoles(r, key, n, out, roles) {
 		publish = true
 	}
-	if roles.has(performanceMovementRole) && performanceMovement(r, service, adviceIndex, n, &out) {
+	if roles.has(performanceMovementRole) && performanceMovement(r, service, adviceIndex, n, out) {
 		publish = true
 	}
 	if out.Kind == TimingKindSwing && r.err == nil {
 		var reduced Evidence[bool]
 		out.SwingRatio, reduced, r.err = performanceSwingRatio(ctx, s, out.SwingFirst, out.SwingSecond)
 		if r.err == nil {
-			r.err = performanceAdvice(ctx, s, &out, "swing-ratio-reduced", reduced)
+			r.err = performanceAdvice(ctx, s, out, "swing-ratio-reduced", reduced)
 		}
 	}
 	if out.Kind == TimingKindSound && r.err == nil {
@@ -177,17 +190,17 @@ func performanceProjectNode(ctx context.Context, s *Session, sr *stateReader, r 
 		if sr.err != nil {
 			r.err = sr.err
 		} else {
-			r.err = performanceAdvice(ctx, s, &out, "sound-instrument-grouping", grouped)
+			r.err = performanceAdvice(ctx, s, out, "sound-instrument-grouping", grouped)
 		}
 	}
 	if publish && available && r.err == nil {
-		r.err = performanceStateAdvice(ctx, s, adviceIndex, n, &out)
+		r.err = performanceStateAdvice(ctx, s, adviceIndex, n, out)
 	}
 	if r.err != nil {
 		return r.err
 	}
 	if publish {
-		r.err = publishPerformanceTiming(ctx, s, key, n, &out)
+		r.err = publishPerformanceTiming(ctx, s, key, n, out)
 	}
 	return r.err
 }

@@ -529,7 +529,10 @@ func (r *sourceAssessmentRun) finishInput(cause error) (validation.Completion, e
 				cause = r.source.observer.sealSourceDTDIDs(r.ctx)
 			}
 		}
-		cause = errors.Join(cause, r.source.observer.close(), r.source.lexical.Close())
+		cause = errors.Join(cause, r.source.observer.close())
+		if r.source.detach == nil {
+			cause = errors.Join(cause, r.source.lexical.Close())
+		}
 	}
 	syntax := validation.SyntaxIncomplete
 	if summary.SyntaxComplete {

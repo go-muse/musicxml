@@ -8,6 +8,11 @@ import (
 	"github.com/go-muse/musicxml/validation"
 )
 
+func dictionaryProfile(target validation.Target, profile validation.ProfileID) bool {
+	return target == validation.TargetSource && (profile == profileSourceDictionaries || profile == profileSourceSoundsDictionaries || profile == profileSourceInternalDTDDictionaries || profile == profileSourceInternalDTDSoundsDictionaries || profile == profileSourceSemantics) ||
+		target == validation.TargetModel && (profile == profileModelDictionaries || profile == profileModelSemantics)
+}
+
 func dictionaryAssessmentConfig(ctx context.Context, options dictionaryAssessmentOptions, target validation.Target) (assessmentRunConfig, error) {
 	return dictionaryAssessmentConfigAccount(ctx, options, target, nil)
 }
@@ -22,17 +27,17 @@ func dictionaryAssessmentConfigAccount(ctx context.Context, options dictionaryAs
 	if err := validateDictionaryOptions(options.Dictionaries); err != nil {
 		return cfg, err
 	}
+	if !dictionaryProfile(target, options.Assessment.Profile) {
+		return cfg, &validation.ConfigurationError{Field: "dictionary profile", Reason: "explicit compatible dictionary profile required"}
+	}
 	var engine *validation.Engine
 	var err error
-	switch {
-	case target == validation.TargetSource && (options.Assessment.Profile == profileSourceDictionaries || options.Assessment.Profile == profileSourceSoundsDictionaries || options.Assessment.Profile == profileSourceInternalDTDDictionaries || options.Assessment.Profile == profileSourceInternalDTDSoundsDictionaries || options.Assessment.Profile == profileSourceSemantics):
+	if target == validation.TargetSource {
 		engine, err = sourceAssessmentEngineForProfile(options.Assessment.Profile)
 		cfg.DocumentID = sourceDocumentID
-	case target == validation.TargetModel && (options.Assessment.Profile == profileModelDictionaries || options.Assessment.Profile == profileModelSemantics):
+	} else {
 		engine, err = modelAssessmentEngineForProfile(options.Assessment.Profile)
 		cfg.DocumentID = modelDocumentID
-	default:
-		return cfg, &validation.ConfigurationError{Field: "dictionary profile", Reason: "explicit compatible dictionary profile required"}
 	}
 	if err != nil {
 		return cfg, err

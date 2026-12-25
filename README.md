@@ -27,7 +27,7 @@ race detection.
 ## Installation
 
 ```bash
-go get github.com/go-muse/musicxml@v0.2.2
+go get github.com/go-muse/musicxml@v0.2.3
 ```
 
 ## Quick start

@@ -357,7 +357,23 @@ func decodeMXLPackageContext(
 	if err != nil {
 		return nil, err
 	}
+	return archive.decodePackage(ctx, limits)
+}
 
+// decodeAdmittedMXLPackage borrows the size-checked archive until conversion
+// returns. Reopen the ZIP for conversion's own entry and container checks.
+func decodeAdmittedMXLPackage(ctx context.Context, data []byte, limits mxlLimits) (*MXLPackage, error) {
+	if err := mxlContextErr(ctx); err != nil {
+		return nil, err
+	}
+	archive, err := openMXLData(ctx, data, limits)
+	if err != nil {
+		return nil, err
+	}
+	return archive.decodePackage(ctx, limits)
+}
+
+func (archive *openedMXL) decodePackage(ctx context.Context, limits mxlLimits) (*MXLPackage, error) {
 	rootFiles, err := decodeMXLPackageRootFiles(
 		archive.container.RootFiles.Files,
 		archive.entries,

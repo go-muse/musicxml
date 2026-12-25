@@ -2,7 +2,6 @@ package musicxml
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -246,7 +245,7 @@ func DecodeMXLAssessed(ctx context.Context, reader io.Reader, options DecodeMXLA
 			}
 		}()
 	}
-	pkg, convErr = decodeMXLPackageContext(ctx, bytes.NewReader(data), limits)
+	pkg, convErr = decodeAdmittedMXLPackage(ctx, data, limits)
 	releaseData()
 	if convErr != nil {
 		state := validation.ConversionFailed

@@ -196,13 +196,14 @@ func (s *Session) evaluateWindowPerformance(ctx context.Context, w evaluationWin
 		return err
 	}
 	defer index.release(s)
+	var scratch performanceScratch
 	for _, id := range s.sequence[w.first:w.end] {
 		if !r.step(1) {
 			return r.err
 		}
 		n := s.node(id)
 		if err := s.transientScope(func() error {
-			return performanceProjectNode(ctx, s, sr, r, p.key, service, index, &p.swing, &p.partOrder, n)
+			return scratch.projectNode(ctx, s, sr, r, p.key, service, index, &p.swing, &p.partOrder, n)
 		}); err != nil {
 			return err
 		}
@@ -268,6 +269,7 @@ func (s *Session) countWindowPerformance(ctx context.Context, w evaluationWindow
 	tb := p.timingBindings
 	sr := &stateReader{ctx: ctx, s: s, b: tb}
 	index := &performanceAdviceIndex{divisions: p.divisions}
+	var scratch performanceScratch
 	for _, id := range s.sequence[w.first:w.end] {
 		if !r.step(1) {
 			return r.err
@@ -275,7 +277,7 @@ func (s *Session) countWindowPerformance(ctx context.Context, w evaluationWindow
 		n := s.node(id)
 		if performanceRoles(r.roles(n), nil).has(performanceBend) {
 			if err := s.transientScope(func() error {
-				return performanceProjectNode(ctx, s, sr, r, p.key, service, index, &p.swing, &p.partOrder, n)
+				return scratch.projectNode(ctx, s, sr, r, p.key, service, index, &p.swing, &p.partOrder, n)
 			}); err != nil {
 				return err
 			}
@@ -848,6 +850,7 @@ func (s *Session) performanceProjectSkeleton(ctx context.Context, p *performance
 	s.performanceStash = p
 	defer func() { s.performanceStash = nil }()
 	at := 0
+	var scratch performanceScratch
 	for _, id := range s.sequence {
 		for at < len(ranges) && id >= ranges[at][1] {
 			at++
@@ -870,7 +873,7 @@ func (s *Session) performanceProjectSkeleton(ctx context.Context, p *performance
 			continue
 		}
 		if err := s.transientScope(func() error {
-			return performanceProjectNode(ctx, s, sr, r, p.key, service, index, &p.swing, &p.partOrder, s.node(id))
+			return scratch.projectNode(ctx, s, sr, r, p.key, service, index, &p.swing, &p.partOrder, s.node(id))
 		}); err != nil {
 			return err
 		}

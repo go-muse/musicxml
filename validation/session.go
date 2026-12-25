@@ -285,6 +285,7 @@ type Session struct {
 	registered              map[decisionID]bool
 	terminalCause           error
 	inputComplete, finished bool
+	directScalarFree        bool
 	enumerationIncomplete   bool
 	collectingIdentity      bool
 	root                    *factNode
@@ -351,23 +352,33 @@ func (e *Engine) Begin(ctx context.Context, opts RunOptions) (*Session, error) {
 		s.schema = &schemaSession{schemas: e.catalog.schemas[profile.ID], proofRules: make(map[Assembly]map[XSDCheck][]RuleKey), keepTyped: keepTyped}
 	}
 
-	for _, key := range e.catalog.orders[profile.ID] {
+	// Fold direct scalar use into the existing profile walk. Only Begin
+	// can establish that release is safe. A zero-value or manually built
+	// session keeps its scalars, independently of typed XSD retention.
+	order := e.catalog.orders[profile.ID]
+	s.directScalarFree = len(order) != 0
+	for _, key := range order {
 		if err := s.step(ctx, 1); err != nil {
 			s.cleanup()
 			return nil, &IncompleteError{Reason: "session-initialization", Cause: err}
 		}
 		rule := e.catalog.rules[key]
-		if p := e.catalog.plans[rule.Predicate]; s.schema != nil && p.kind == planXSD && len(rule.Requires) == 0 && e.catalog.supports[profile.ID][key].State == ImplementationAvailable {
+		plan, bound := e.catalog.plans[rule.Predicate]
+		// An explicitly unsupported rule may have no bound plan.
+		if directScalarPlans[plan.kind] || (!bound && e.catalog.supports[profile.ID][key].State != ImplementationUnsupported) {
+			s.directScalarFree = false
+		}
+		if s.schema != nil && plan.kind == planXSD && len(rule.Requires) == 0 && e.catalog.supports[profile.ID][key].State == ImplementationAvailable {
 			if err := s.retain(384); err != nil {
 				s.cleanup()
 				return nil, err
 			}
-			groups := s.schema.proofRules[p.schema.assembly]
+			groups := s.schema.proofRules[plan.schema.assembly]
 			if groups == nil {
 				groups = make(map[XSDCheck][]RuleKey)
-				s.schema.proofRules[p.schema.assembly] = groups
+				s.schema.proofRules[plan.schema.assembly] = groups
 			}
-			groups[p.xsdCheck] = append(groups[p.xsdCheck], key)
+			groups[plan.xsdCheck] = append(groups[plan.xsdCheck], key)
 		}
 		for _, dependency := range rule.Requires {
 			if err := s.step(ctx, 1); err != nil {
@@ -388,7 +399,7 @@ func (e *Engine) Begin(ctx context.Context, opts RunOptions) (*Session, error) {
 			}
 			s.documentPrerequisites[dependency.Rule] = &documentPrerequisite{}
 		}
-		if plan, ok := e.catalog.plans[rule.Predicate]; ok && plan.kind == planIdentityDeclare {
+		if bound && plan.kind == planIdentityDeclare {
 			if err := s.markIdentityProvider(plan.key); err != nil {
 				s.cleanup()
 				return nil, err
@@ -531,18 +542,6 @@ var directScalarPlans = map[planKind]bool{
 	planIdentityDeclare:   true,
 	planIdentityReference: true,
 	planContextDefault:    true,
-}
-
-func (c *CompiledCatalog) directScalarFree(id ProfileID) bool {
-	if c == nil {
-		return false
-	}
-	for _, key := range c.orders[id] {
-		if directScalarPlans[c.plans[c.rules[key].Predicate].kind] {
-			return false
-		}
-	}
-	return true
 }
 
 // keepTypedXSD makes every session keep the typed XSD results of completed

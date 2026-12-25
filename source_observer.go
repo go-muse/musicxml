@@ -462,6 +462,10 @@ type observingXMLSource struct {
 	decoder  *xml.Decoder
 	lexical  *sourceXMLTokenReader
 	observer *sourceFactObserver
+	// countInput charges effective starts to the scanner's account when
+	// conversion does not share a mandatory validation session. Legacy
+	// sessions already charge these counts as they ingest source facts.
+	countInput bool
 	// detach finalizes a failed optional observer independently. Nil keeps
 	// the fail-fast contract of the shared-account entry points.
 	detach func(error)
@@ -492,10 +496,22 @@ func (s *observingXMLSource) Token() (xml.Token, error) {
 		}
 		return nil, err
 	}
-	if _, ok := token.(xml.StartElement); ok && !s.started {
-		s.started = true
-		if s.observer != nil {
-			s.observer.dtdUnavailable = s.lexical.Summary().DTD.Unsupported
+	if start, ok := token.(xml.StartElement); ok {
+		if s.countInput {
+			account := s.lexical.account
+			if err = account.Charge(validation.BudgetNodes, 1); err == nil && len(start.Attr) != 0 {
+				err = account.Charge(validation.BudgetAttributes, int64(len(start.Attr)))
+			}
+			if err != nil {
+				s.failure = err
+				return nil, err
+			}
+		}
+		if !s.started {
+			s.started = true
+			if s.observer != nil {
+				s.observer.dtdUnavailable = s.lexical.Summary().DTD.Unsupported
+			}
 		}
 	}
 	if s.observer != nil {

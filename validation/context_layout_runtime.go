@@ -6,21 +6,29 @@ import (
 	"strconv"
 )
 
+// Build only from package definitions, before any session can publish results.
+// The explicit properties and state vocabulary below remain separate.
+var layoutTableProperties = newLayoutTableProperties()
+
+func newLayoutTableProperties() map[ContextProperty]struct{} {
+	out := make(map[ContextProperty]struct{}, len(layoutConstantRules)+len(layoutAttributes))
+	for _, rule := range layoutConstantRules {
+		out[ContextProperty("layout."+rule.Property)] = struct{}{}
+	}
+	for _, element := range layoutElements {
+		if element.typ == "tenths" {
+			out[ContextProperty("layout.declared-"+element.name)] = struct{}{}
+		}
+	}
+	for _, attr := range layoutAttributes {
+		out[ContextProperty("layout."+attr.name)] = struct{}{}
+	}
+	return out
+}
+
 func layoutPropertyValid(p ContextProperty) bool {
-	for _, r := range layoutConstantRules {
-		if p == ContextProperty("layout."+r.Property) {
-			return true
-		}
-	}
-	for _, e := range layoutElements {
-		if e.typ == "tenths" && p == ContextProperty("layout.declared-"+e.name) {
-			return true
-		}
-	}
-	for _, a := range layoutAttributes {
-		if p == ContextProperty("layout."+a.name) {
-			return true
-		}
+	if _, ok := layoutTableProperties[p]; ok {
+		return true
 	}
 	switch p {
 	case "layout.name-display-onset", "layout.kind-text-placement", "layout.opus-new-page", "layout.opus-version", "layout.language", "layout.lyric-placement", "layout.scope", "layout.page-height", "layout.page-width", "layout.system-distance", "layout.top-system-distance", "layout.staff-distance", "layout.measure-distance", "layout.left-margin", "layout.right-margin", "layout.top-margin", "layout.bottom-margin", "layout.staff-number", "layout.margin-type", "layout.millimeters", "layout.tenths", "layout.millimeters-per-tenth", "layout.first-system-on-page", "layout.first-visible-staff", "layout.physical-page", "layout.system", "layout.breaks-complete", "layout.display", "layout.horizontal-anchor", "layout.geometry", "layout.width-outcome", "layout.display-active", "layout.page-left-margin", "layout.page-right-margin", "layout.page-top-margin", "layout.page-bottom-margin", "layout.system-left-margin", "layout.system-right-margin", "layout.effective-left-margin", "layout.effective-right-margin", "layout.left-divider-x", "layout.left-divider-y", "layout.right-divider-x", "layout.right-divider-y":

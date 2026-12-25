@@ -723,6 +723,10 @@ func (r *contextReader) attribute(n *factNode, role contextRole) Evidence[Atomic
 		}
 		return Evidence[Atomic]{State: EvidenceUnsupported, Reason: "context-attribute-binding-unavailable"}
 	}
+	return r.selectedAttribute(n, a)
+}
+
+func (r *contextReader) selectedAttribute(n *factNode, a AttributeSelector) Evidence[Atomic] {
 	v, e := r.s.localScalar(r.ctx, n, &a)
 	r.err = e
 	if e == nil && v.State == EvidenceUnsupported && v.Reason == "exact-attribute-use-unavailable" {
@@ -779,17 +783,29 @@ func (r *contextReader) missingRequiredAttribute(n *factNode, a AttributeSelecto
 // uncommon inherited/actual-type path scans its authoritative attribute uses
 // once, looking up exact declarations rather than every role candidate.
 func (r *contextReader) attributeSelector(n *factNode, role contextRole) (AttributeSelector, bool) {
+	a, ok, _ := r.resolveAttributeSelector(n, role)
+	return a, ok
+}
+
+// Only a direct hit on the assessed type can be reused by the geometry
+// reader. Keep inherited and uncertain uses on the full schema path.
+func (r *contextReader) resolveAttributeSelector(n *factNode, role contextRole) (a AttributeSelector, found, direct bool) {
 	if n == nil || r.b == nil || !r.step(1) {
-		return AttributeSelector{}, false
+		return AttributeSelector{}, false, false
 	}
 	if n.header.Type.State == EvidenceKnown {
 		if !r.step(contextComponentBytes(n.header.Type.Value)) {
-			return AttributeSelector{}, false
+			return AttributeSelector{}, false, false
 		}
 		if a, ok := r.b.Attributes[role][n.header.Type.Value]; ok {
-			return a, true
+			return a, true, true
 		}
 	}
+	a, found = r.fallbackAttributeSelector(n, role)
+	return a, found, false
+}
+
+func (r *contextReader) fallbackAttributeSelector(n *factNode, role contextRole) (AttributeSelector, bool) {
 	if r.s.schema != nil && r.s.schema.run != nil {
 		bound := r.s.schema.nodes.at(n.header.ID)
 		if r.b.AttributeRoles != nil {

@@ -92,7 +92,10 @@ func localPublishConstant(ctx context.Context, s *Session, key RuleKey, n *factN
 // prose defaults. The shared scalar assessment still owns malformed values.
 func localRawAttribute(r *contextReader, n *factNode, role contextRole) Evidence[Atomic] {
 	value := r.attribute(n, role)
-	presence := r.presence(n, role)
+	return localRawValue(value, r.presence(n, role))
+}
+
+func localRawValue(value Evidence[Atomic], presence Evidence[bool]) Evidence[Atomic] {
 	if value.State == EvidenceInvalid {
 		return value
 	}

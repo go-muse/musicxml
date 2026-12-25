@@ -87,10 +87,13 @@ func layoutStatic(r *contextReader, key RuleKey, n *factNode, p *contextPlan) er
 		}
 	}
 	for _, name := range []string{"default-x", "default-y", "relative-x", "relative-y", "bezier-x", "bezier-y", "bezier-x2", "bezier-y2", "bezier-offset", "bezier-offset2"} {
-		if !r.attributeOwner(n, layoutRole("@"+name)) {
+		raw, owned := layoutGeometryAttribute(r, n, name)
+		if r.err != nil {
+			return r.err
+		}
+		if !owned {
 			continue
 		}
-		raw := layoutAttribute(r, n, name)
 		active := yes
 		unit := ContextUnitTenths
 		basis := "default-position-plus-placement-offset-directive"
@@ -337,4 +340,35 @@ func layoutStatic(r *contextReader, key RuleKey, n *factNode, p *contextPlan) er
 		}
 	}
 	return r.err
+}
+
+// layoutGeometryAttribute keeps the selector local to this owner and read.
+// The nested owner check, scalar and presence each still pay their original
+// admission cost and observe cancellation, even on an empty attribute list.
+func layoutGeometryAttribute(r *contextReader, n *factNode, name string) (Evidence[Atomic], bool) {
+	a, owned, direct := r.resolveAttributeSelector(n, layoutRole("@"+name))
+	if !owned {
+		return Evidence[Atomic]{}, false
+	}
+	if !direct {
+		return layoutAttribute(r, n, name), true
+	}
+	admit := func() bool {
+		return r.step(1) && r.step(contextComponentBytes(n.header.Type.Value))
+	}
+	if !admit() {
+		return Evidence[Atomic]{}, false
+	}
+	r.seal(n)
+	if !admit() {
+		return Evidence[Atomic]{}, false
+	}
+	value := r.selectedAttribute(n, a)
+	r.seal(n)
+	if !admit() {
+		return Evidence[Atomic]{}, false
+	}
+	presence, _, err := r.s.attributeEvidence(r.ctx, n, a)
+	r.err = err
+	return localRawValue(value, presence), true
 }

@@ -76,7 +76,8 @@ func decodeValidatedValues(ctx context.Context, reader io.Reader, decode DecodeO
 	if nilValue(reader) {
 		return result, ErrNilReader
 	}
-	if _, err = decode.xmlDepth(); err != nil {
+	maxDepth, err := decode.xmlDepth()
+	if err != nil {
 		return result, err
 	}
 	normalized, err := assessedLoadingOptions(options)
@@ -87,7 +88,7 @@ func decodeValidatedValues(ctx context.Context, reader io.Reader, decode DecodeO
 	if err != nil {
 		return result, err
 	}
-	run, startErr := newSourceAssessmentRunWithConfig(ctx, reader, decode, &sourceAssessmentConfig{assessmentRunConfig: sourceConfig, ByteOwner: sourceBytesPrimary}, true)
+	run, startErr := startLegacySourceRun(ctx, reader, maxDepth, decode.DTD, &sourceAssessmentConfig{assessmentRunConfig: sourceConfig, ByteOwner: sourceBytesPrimary}, true)
 	if startErr != nil {
 		if run != nil {
 			result.SourceLine = run.startupReport

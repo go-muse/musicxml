@@ -15,14 +15,6 @@ func newXMLDecoder(reader io.Reader) (*xml.Decoder, error) {
 	return xml.NewTokenDecoder(source), nil
 }
 
-func newDepthLimitedXMLDecoder(ctx context.Context, reader io.Reader, maximum int, dtd *DTDOptions) (*xml.Decoder, error) {
-	source, err := newSourceXMLTokenReader(reader, sourceXMLConfig{Context: ctx, MaxDepth: maximum, DTD: newSourceDTDResolver(dtd)})
-	if err != nil {
-		return nil, err
-	}
-	return xml.NewTokenDecoder(source), nil
-}
-
 func normalizeCharset(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	value = strings.ReplaceAll(value, "-", "")

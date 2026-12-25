@@ -342,7 +342,7 @@ now a `SourceOptions` for the source functions and a `ModelOptions` for
 | `InspectMXLWithDictionaries(ctx, r, MXLDictionaryAssessmentOptions{Resources: m, Dictionaries: d})` | `InspectMXL(ctx, r, m)` with `m.Graph.Dictionaries = &d` |
 | `AssessMXLPackageWithDictionaries(ctx, p, MXLDictionaryAssessmentOptions{Resources: m, Dictionaries: d})` | `AssessMXLPackage(ctx, p, m)` with `m.Graph.Dictionaries = &d` |
 
-**Binary contents.** Any binary that references `ReadXML`, `DecodeAssessed`,
+**Binary contents.** Any binary that references `ReadXML`, `ReadMXL`, `DecodeAssessed`,
 `DecodeMXLAssessed`, `InspectXML`, `AssessModel`, `InspectXMLWithResources`,
 `AssessModelWithResources`, `InspectMXL` or `AssessMXLPackage` embeds the
 bundled dictionary data. Distribute it with the notices listed under
@@ -414,6 +414,83 @@ go test -c -o "$d/read.test" .
 for op in Decode Preserve Assess Both; do
   MUSICXML_BENCH_COLD=1 "$d/read.test" -test.run '^$' \
     -test.bench "^BenchmarkReadXML$/^${op}$" -test.benchmem -test.benchtime=1x -test.count=1
+done
+```
+
+## Reading MXL with independent checks
+
+`ReadMXL(ctx, r, MXLReadOptions{})` reads the archive once without closing
+`r`. It uses bounded full XML processing for the container and the first
+rootfile. `Package.Document` is always selected by `RootFiles[0]`. The package
+keeps the manifest in container order and other resources as their original
+uncompressed bytes in archive order. Zero options perform no graph checks,
+dictionary imports or resolver requests.
+
+```go
+result, err := musicxml.ReadMXL(ctx, r, musicxml.MXLReadOptions{
+    SourceValues: true,
+    XMLResources: []string{"parts/violin.musicxml"},
+    Model: &musicxml.MXLGraphOptions{},
+})
+if result.Package != nil {
+    fmt.Println(result.SourceValues.Entry, result.Resources[0].SourceValues.Entry)
+}
+// Check err separately, including errors.As for *musicxml.ProjectionError.
+```
+
+`XMLResources` selects additional XML documents by exact archive path.
+Unsafe paths, metadata, duplicates, a repeat of the primary and missing
+entries are errors. The additional conversions appear in caller order.
+For example, selecting a linked part leaves its bytes in `Package.Resources`.
+It does not make the converted part a model assessment target. Unselected
+files, including other rootfiles and non-score renditions, remain bytes.
+
+`SourceValues` records the primary and every selected document during its
+own conversion parse. Look up fields using the owner from that document.
+`Entry` in the values and locations identifies the archive member. Relative
+links resolve from that entry against the archive inventory. Capture never
+follows them. The top-level `Conversion`, `SourceValues` and `Projection`
+describe the primary. Each additional result has its own fields. The error
+includes projection loss for each returned document.
+
+The [ReadXML acceptance policy](#reading-xml-with-independent-checks)
+applies to requested graphs. A nil bundle pointer means skipped. A requested
+check that could not start has a non-nil pointer to a zero bundle. `Source`
+uses `InspectMXL` on the original archive. `Model` uses `AssessMXLPackage`
+on the current package. Each retains its own profiles, resource IDs, adoptions
+and partial reports. With an empty profile each selects its semantic default.
+A graph may read raw entries independently of conversion. Each graph shares
+one finite account across its resources. Only explicitly selected dependencies
+can use the caller's resolver. No ambient file or network lookup occurs.
+
+A violation or an exhausted graph budget preserves the safe package and its
+bindings. Incompleteness takes precedence over violations. Only the source
+line's complete primary representability failures can be excused by complete
+exact evidence from that primary. The report and projection error remain
+available. A mandatory archive, XML, capture or cancellation failure withholds
+the package and every additional document. Previously captured evidence
+remains unbound. A later failure can therefore accompany a converted primary.
+
+`MXL` sets the archive, metadata, primary and resource byte limits. An extra
+selection must fit both the resource and document limits. `XML.Budgets`
+meters compressed input once and bounds XML work across the container,
+primary and all selected entries together. For example, node and attribute
+counts include the container. The only caller DTD source is `XML.Decode.DTD`.
+Before reading, conflicting nonzero XML depth caps, DTD overrides on MXL
+or a graph, and DTD-dependent profiles with `XML.GrammarOnly` are rejected.
+Graphs retain their own profile-specific DTD semantics.
+
+### ReadMXL benchmarks
+
+Use `go test -run '^$' -bench '^BenchmarkReadMXL$' -benchmem -count=10 .`
+for warm runs. For a first call, run each mode in a fresh process.
+
+```sh
+d=$(mktemp -d)
+go test -c -o "$d/read.test" .
+for op in Decode Preserve Assess Both; do
+  MUSICXML_BENCH_COLD=1 "$d/read.test" -test.run '^$' \
+    -test.bench "^BenchmarkReadMXL$/^${op}$" -test.benchmem -test.benchtime=1x -test.count=1
 done
 ```
 

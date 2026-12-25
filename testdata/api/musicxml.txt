@@ -762,6 +762,7 @@ func NewScorePartwiseMeasure(number string) ScorePartwisePartMeasure
 func NewScoreTimewise(parts ...PartDefinition) *ScoreTimewise
 func NewScoreTimewiseMeasure(number string, partIDs ...string) ScoreTimewiseMeasure
 func Ptr[T any](value T) *T
+func ReadMXL(ctx context.Context, r io.Reader, opts MXLReadOptions) (result MXLReadResult, err error)
 func ReadXML(ctx context.Context, r io.Reader, opts XMLReadOptions) (result XMLReadResult, err error)
 func RuleLine(rule validation.RuleKey) (ValidationLine, bool)
 func Validate(document Document) error
@@ -2593,6 +2594,28 @@ type MXLPackage, method (*MXLPackage) ResolveOpusWithOptions(options DecodeOptio
 type MXLPackage, method (*MXLPackage) SyncResolvedOpus(resolved *MXLResolvedOpus) error
 type MXLProfile string
 type MXLProfile, method (MXLProfile) ID() validation.ProfileID
+type MXLReadOptions struct, field Dependencies []ResourceDependency
+type MXLReadOptions struct, field Identity ResourceIdentity
+type MXLReadOptions struct, field MXL MXLOptions
+type MXLReadOptions struct, field Model *MXLGraphOptions
+type MXLReadOptions struct, field RequireValid bool
+type MXLReadOptions struct, field Resolver validation.ResourceResolver
+type MXLReadOptions struct, field Source *MXLGraphOptions
+type MXLReadOptions struct, field SourceValues bool
+type MXLReadOptions struct, field XML XMLProcessingOptions
+type MXLReadOptions struct, field XMLResources []string
+type MXLReadOptions struct, field order MXL XML SourceValues XMLResources Source Model Identity Resolver Dependencies RequireValid
+type MXLReadOptions struct, not comparable
+type MXLReadResult struct, field Acceptance Acceptance
+type MXLReadResult struct, field Conversion validation.ConversionResult
+type MXLReadResult struct, field Model *validation.AssessmentBundle
+type MXLReadResult struct, field Package *MXLPackage
+type MXLReadResult struct, field Projection *ProjectionError
+type MXLReadResult struct, field Resources []MXLXMLResource
+type MXLReadResult struct, field Source *validation.AssessmentBundle
+type MXLReadResult struct, field SourceValues *SourceValues
+type MXLReadResult struct, field order Package Conversion SourceValues Projection Resources Source Model Acceptance
+type MXLReadResult struct, not comparable
 type MXLResolvedOpus struct, field Content []MXLResolvedOpusContent
 type MXLResolvedOpus struct, field Document *OpusDocument
 type MXLResolvedOpus struct, field Path string
@@ -2623,6 +2646,13 @@ type MXLRootFile struct, comparable
 type MXLRootFile struct, field FullPath string
 type MXLRootFile struct, field MediaType *string
 type MXLRootFile struct, field order FullPath MediaType
+type MXLXMLResource struct, field Conversion validation.ConversionResult
+type MXLXMLResource struct, field Document Document
+type MXLXMLResource struct, field Entry string
+type MXLXMLResource struct, field Projection *ProjectionError
+type MXLXMLResource struct, field SourceValues *SourceValues
+type MXLXMLResource struct, field order Entry Document Conversion SourceValues Projection
+type MXLXMLResource struct, not comparable
 type MarginType string
 type MarginType, method (MarginType) IsKnown() bool
 type MarginType, method (MarginType) Values() []MarginType

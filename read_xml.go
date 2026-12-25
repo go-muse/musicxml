@@ -120,6 +120,7 @@ func ReadXML(ctx context.Context, r io.Reader, opts XMLReadOptions) (result XMLR
 		return result, err
 	}
 	defer source.lexical.Close()
+	source.countInput = true
 	if opts.SourceValues {
 		source.values, err = newSourceValueRecorder(settings.Account, sourceDocumentID, "")
 		if err != nil {

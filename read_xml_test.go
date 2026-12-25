@@ -311,3 +311,54 @@ func TestSourceValuesRefusedGrowthKeepsBindings(t *testing.T) {
 	require.Equal(t, "1", values.Values[0].Lexical)
 	require.Nil(t, values.Values[0].Owner)
 }
+
+func TestReadXMLMandatoryCounts(t *testing.T) {
+	// Eleven elements and four attributes on separate tags. A defaulted
+	// attribute and a skipped foreign element also count on the input side.
+	base := processingScore(processingNote)
+	for _, tc := range []struct {
+		name, input  string
+		nodes, attrs int64
+	}{
+		{"written", base, 11, 4},
+		{"defaulted", processingDefault + base, 11, 5},
+		{"foreign", processingScore(processingNote + `<f:extra xmlns:f="urn:skip" a="1"/>`), 12, 6},
+	} {
+		for mask := 0; mask < 4; mask++ {
+			t.Run(fmt.Sprintf("%s/mask%d", tc.name, mask), func(t *testing.T) {
+				o := XMLReadOptions{SourceValues: mask&1 != 0}
+				if mask&2 != 0 {
+					o.Source = &SourceOptions{Profile: ProfileSourceLine}
+					o.Model = &ModelOptions{}
+				}
+				o.XML.Budgets = validation.Budgets{MaxNodes: tc.nodes, MaxAttributes: tc.attrs}
+				r, err := ReadXML(t.Context(), strings.NewReader(tc.input), o)
+				require.NoError(t, err)
+				require.NotNil(t, r.Document)
+				for _, kind := range []validation.BudgetKind{validation.BudgetNodes, validation.BudgetAttributes} {
+					below := o
+					if kind == validation.BudgetNodes {
+						below.XML.Budgets.MaxNodes--
+					} else {
+						below.XML.Budgets.MaxAttributes--
+					}
+					r, err := ReadXML(t.Context(), strings.NewReader(tc.input), below)
+					var limit *validation.ResourceError
+					require.ErrorAs(t, err, &limit)
+					require.Equal(t, kind, limit.Kind)
+					require.Nil(t, r.Document)
+					require.Equal(t, validation.ConversionIncomplete, r.Conversion.State)
+					if o.SourceValues {
+						require.False(t, r.SourceValues.Complete)
+						for _, v := range r.SourceValues.Values {
+							require.Nil(t, v.Owner)
+						}
+						if tc.name == "foreign" {
+							require.Equal(t, "1", sourceValueAt(t, r.SourceValues, "/score-partwise/part/measure/note/duration").Lexical)
+						}
+					}
+				}
+			})
+		}
+	}
+}

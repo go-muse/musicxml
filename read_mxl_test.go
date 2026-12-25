@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/go-muse/musicxml/validation"
 	"github.com/stretchr/testify/require"
@@ -355,4 +358,49 @@ func TestReadMXLGraphOnlyFailure(t *testing.T) {
 	require.Equal(t, "<score-partwise>", string(r.Package.Resources[0].Data))
 	n := readNote(t, r.Package.Document, 0)
 	require.Same(t, n, r.SourceValues.Lookup(n, "Duration").Value.Owner)
+}
+
+func TestReadMXLContainerErrors(t *testing.T) {
+	data := rawMXL(t, processingScore(processingNote))
+	r, err := ReadMXL(t.Context(), bytes.NewReader(data), MXLReadOptions{
+		XML: XMLProcessingOptions{Budgets: validation.Budgets{MaxNodes: 1}},
+	})
+	require.Nil(t, r.Package)
+	var limit *validation.ResourceError
+	require.ErrorAs(t, err, &limit)
+	require.Equal(t, validation.BudgetNodes, limit.Kind)
+	require.ErrorIs(t, err, validation.ErrResourceLimit)
+	require.NotErrorIs(t, err, ErrMXLInvalidContainer)
+	require.NotErrorIs(t, err, ErrInvalidMXL)
+
+	malformed := structuralRolesArchive("<container><")
+	_, err = ReadMXL(t.Context(), bytes.NewReader(malformed), MXLReadOptions{})
+	require.ErrorIs(t, err, ErrMXLInvalidContainer)
+	require.NotErrorIs(t, err, validation.ErrResourceLimit)
+}
+
+func TestReadMXLRequiredReadErrors(t *testing.T) {
+	data := rawMXL(t, processingScore(processingNote))
+	for _, required := range []bool{false, true} {
+		for _, tc := range []struct {
+			reader io.Reader
+			limit  int64
+			cause  error
+		}{
+			{bytes.NewReader(data), 1, ErrMXLTooLarge},
+			{iotest.ErrReader(io.ErrUnexpectedEOF), 0, io.ErrUnexpectedEOF},
+		} {
+			r, err := ReadMXL(t.Context(), tc.reader, MXLReadOptions{
+				MXL:   MXLOptions{MaxArchiveBytes: tc.limit},
+				Model: &MXLGraphOptions{Profile: ProfileMXLModel}, RequireValid: required,
+			})
+			require.ErrorIs(t, err, tc.cause)
+			require.Equal(t, required, errors.Is(err, ErrIncompleteAssessment))
+			require.Equal(t, AcceptanceIncomplete, r.Acceptance)
+			require.Nil(t, r.Package)
+			require.Nil(t, r.Source)
+			require.NotNil(t, r.Model)
+			require.Zero(t, *r.Model)
+		}
+	}
 }

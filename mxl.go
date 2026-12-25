@@ -342,19 +342,9 @@ func decodeMXLContainerContext(
 	data []byte,
 	limits mxlLimits,
 ) (container mxlContainer, err error) {
-	var source xmlTokenSource
-	if limits.containerXML != nil {
-		stream, err := newXMLSource(bytes.NewReader(data), *limits.containerXML)
-		if err != nil {
-			return mxlContainer{}, err
-		}
-		defer stream.lexical.Close()
-		stream.countInput = true
-		source = stream
-	} else if limits.infoset != nil {
-		// The infoset reader observes ctx and the shared account. Their
-		// refusals are cancellation and resource limits, not a corrupt
-		// container, so they keep their own error class.
+	if limits.containerXML != nil || limits.infoset != nil {
+		// Both bounded readers can stop on cancellation or a resource
+		// limit while decoding a well-formed container.
 		defer func() {
 			var resource *validation.ResourceError
 			switch {
@@ -365,6 +355,17 @@ func decodeMXLContainerContext(
 				err = resource
 			}
 		}()
+	}
+	var source xmlTokenSource
+	if limits.containerXML != nil {
+		stream, err := newXMLSource(bytes.NewReader(data), *limits.containerXML)
+		if err != nil {
+			return mxlContainer{}, err
+		}
+		defer stream.lexical.Close()
+		stream.countInput = true
+		source = stream
+	} else if limits.infoset != nil {
 		maxDepth, depthErr := DecodeOptions{MaxXMLDepth: limits.xmlDepth}.xmlDepth()
 		if depthErr != nil {
 			return mxlContainer{}, depthErr

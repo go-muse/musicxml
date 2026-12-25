@@ -52,6 +52,9 @@ func (b *sourceScalarBuffer) String() string { return string(b.data) }
 // owns the retained document facts and all node, attribute and depth charges.
 // Neither schema defaults nor model-derived values are source evidence.
 type sourceFactObserver struct {
+	// borrowedScanner binds a ReadXML observer to the one scanner it can
+	// borrow from. All legacy observers require their own shared account.
+	borrowedScanner         *sourceXMLTokenReader
 	ctx                     context.Context
 	sink                    sourceFactSink
 	account                 *validation.Account
@@ -459,6 +462,9 @@ type observingXMLSource struct {
 	decoder  *xml.Decoder
 	lexical  *sourceXMLTokenReader
 	observer *sourceFactObserver
+	// detach finalizes a failed optional observer independently. Nil keeps
+	// the fail-fast contract of the shared-account entry points.
+	detach func(error)
 	// values, when set, records the exact numeric values for SourceValues.
 	values  *sourceValueRecorder
 	failure error
@@ -498,8 +504,11 @@ func (s *observingXMLSource) Token() (xml.Token, error) {
 			if errors.As(err, &unsupported) {
 				err = errors.Join(err, &UnsupportedRootError{Name: xml.Name{Space: unsupported.Name.Space, Local: unsupported.Name.Local}})
 			}
-			s.failure = err
-			return nil, err
+			if s.detach == nil {
+				s.failure = err
+				return nil, err
+			}
+			s.detach(err)
 		}
 	}
 	if s.values != nil {

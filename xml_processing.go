@@ -60,6 +60,23 @@ func legacySourceXML(ctx context.Context, c *sourceAssessmentConfig, depth int, 
 		depth = c.XMLDepth
 	}
 	settings := sourceXMLConfig{Context: ctx, MaxDepth: depth, Account: c.Account, ByteOwner: c.ByteOwner}
+	observe := observationForProfile(c.assessmentRunConfig)
+	if !observe.origins {
+		return settings, observe
+	}
+	if dtd == nil {
+		dtd = c.DTD
+	}
+	settings.InternalDTD = true
+	settings.DTD = newSourceDTDResolver(dtd)
+	settings.CaptureAttributeLexical = observe.lexical
+	settings.CaptureDTDIDs = observe.dtdIDs
+	return settings, observe
+}
+
+// observationForProfile selects validation ingress only. ReadXML fixes its
+// scanner settings independently, before attaching this consumer.
+func observationForProfile(c assessmentRunConfig) sourceObservation {
 	var observe sourceObservation
 	switch c.Profile {
 	case profileSourceInternalDTD:
@@ -71,16 +88,9 @@ func legacySourceXML(ctx context.Context, c *sourceAssessmentConfig, depth int, 
 		profileSourceSemantics, profileSourceLine:
 		observe.origins, observe.declarations, observe.lexical = true, true, true
 	default:
-		// Preview and other grammar-only profiles leave external subsets unread.
-		return settings, observe
+		// These validators consume no DTD-specific evidence.
+		return observe
 	}
-	if dtd == nil {
-		dtd = c.DTD
-	}
-	settings.InternalDTD = true
-	settings.DTD = newSourceDTDResolver(dtd)
 	observe.dtdIDs = validationEngineSourceDTDIDsSelected(c.Engine, c.Profile)
-	settings.CaptureAttributeLexical = observe.lexical
-	settings.CaptureDTDIDs = observe.dtdIDs
-	return settings, observe
+	return observe
 }

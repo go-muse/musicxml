@@ -1,5 +1,9 @@
 const AboveBelowAbove AboveBelow = "above"
 const AboveBelowBelow AboveBelow = "below"
+const AcceptanceAccepted Acceptance = "accepted"
+const AcceptanceIncomplete Acceptance = "incomplete"
+const AcceptanceRejected Acceptance = "rejected"
+const AcceptanceUnchecked Acceptance = ""
 const AccidentalValueArrowDown AccidentalValue = "arrow-down"
 const AccidentalValueArrowUp AccidentalValue = "arrow-up"
 const AccidentalValueDoubleSharp AccidentalValue = "double-sharp"
@@ -758,11 +762,13 @@ func NewScorePartwiseMeasure(number string) ScorePartwisePartMeasure
 func NewScoreTimewise(parts ...PartDefinition) *ScoreTimewise
 func NewScoreTimewiseMeasure(number string, partIDs ...string) ScoreTimewiseMeasure
 func Ptr[T any](value T) *T
+func ReadXML(ctx context.Context, r io.Reader, opts XMLReadOptions) (result XMLReadResult, err error)
 func RuleLine(rule validation.RuleKey) (ValidationLine, bool)
 func Validate(document Document) error
 type AboveBelow string
 type AboveBelow, method (AboveBelow) IsKnown() bool
 type AboveBelow, method (AboveBelow) Values() []AboveBelow
+type Acceptance string
 type Accidental struct, comparable
 type Accidental struct, field Bracket *YesNo `xml:"bracket,attr,omitempty"`
 type Accidental struct, field Cautionary *YesNo `xml:"cautionary,attr,omitempty"`
@@ -4430,6 +4436,27 @@ type Work struct, field Opus *Opus `xml:"opus,omitempty"`
 type Work struct, field WorkNumber *string `xml:"work-number,omitempty"`
 type Work struct, field WorkTitle *string `xml:"work-title,omitempty"`
 type Work struct, field order WorkNumber WorkTitle Opus
+type XMLProcessingOptions struct, comparable
+type XMLProcessingOptions struct, field Budgets validation.Budgets
+type XMLProcessingOptions struct, field Decode DecodeOptions
+type XMLProcessingOptions struct, field GrammarOnly bool
+type XMLProcessingOptions struct, field order Decode Budgets GrammarOnly
+type XMLReadOptions struct, comparable
+type XMLReadOptions struct, field Model *ModelOptions
+type XMLReadOptions struct, field RequireValid bool
+type XMLReadOptions struct, field Source *SourceOptions
+type XMLReadOptions struct, field SourceValues bool
+type XMLReadOptions struct, field XML XMLProcessingOptions
+type XMLReadOptions struct, field order XML SourceValues Source Model RequireValid
+type XMLReadResult struct, field Acceptance Acceptance
+type XMLReadResult struct, field Conversion validation.ConversionResult
+type XMLReadResult struct, field Document Document
+type XMLReadResult struct, field Model validation.Report
+type XMLReadResult struct, field Projection *ProjectionError
+type XMLReadResult struct, field Source validation.Report
+type XMLReadResult struct, field SourceValues *SourceValues
+type XMLReadResult struct, field order Document Conversion SourceValues Projection Source Model Acceptance
+type XMLReadResult struct, not comparable
 type YYYYMMDD string
 type YesNo string
 type YesNo, method (YesNo) IsKnown() bool

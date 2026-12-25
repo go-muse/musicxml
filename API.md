@@ -342,12 +342,80 @@ now a `SourceOptions` for the source functions and a `ModelOptions` for
 | `InspectMXLWithDictionaries(ctx, r, MXLDictionaryAssessmentOptions{Resources: m, Dictionaries: d})` | `InspectMXL(ctx, r, m)` with `m.Graph.Dictionaries = &d` |
 | `AssessMXLPackageWithDictionaries(ctx, p, MXLDictionaryAssessmentOptions{Resources: m, Dictionaries: d})` | `AssessMXLPackage(ctx, p, m)` with `m.Graph.Dictionaries = &d` |
 
-**Binary contents.** Any binary that references `DecodeAssessed`,
+**Binary contents.** Any binary that references `ReadXML`, `DecodeAssessed`,
 `DecodeMXLAssessed`, `InspectXML`, `AssessModel`, `InspectXMLWithResources`,
 `AssessModelWithResources`, `InspectMXL` or `AssessMXLPackage` embeds the
 bundled dictionary data. Distribute it with the notices listed under
 [bundled pinned dictionary data](#bundled-pinned-dictionary-data).
 `Decode`, `DecodeMXL`, `Validate` and `Encode` do not embed it.
+
+## Reading XML with independent checks
+
+`ReadXML(ctx, r, XMLReadOptions{})` converts one document without closing
+`r`. Zero options use bounded full DTD processing, including internal entity
+replacement, normalization and default attributes. Only bundled DTDs and
+the caller's `XML.Decode.DTD` can supply an external subset. No file, URL
+or linked score is opened implicitly. Set `XML.GrammarOnly` for the DTD
+behavior of `Decode`. Depth and resource limits still apply in that mode.
+`XML.Decode.MaxXMLDepth` and `XML.Budgets` bound processing, including
+construction of the candidate and any requested capture. Zero budget fields
+select finite defaults.
+
+```go
+result, err := musicxml.ReadXML(ctx, r, musicxml.XMLReadOptions{
+    SourceValues: true,
+    Source: &musicxml.SourceOptions{Profile: musicxml.ProfileSourceLine},
+    RequireValid: true,
+})
+// Inspect result.Document even on error. For a note from that document,
+// result.SourceValues.Lookup(note, "Duration") retrieves its source field.
+```
+
+- Set `SourceValues` alone for [exact source values](#exact-source-values)
+  and link occurrences from the conversion parse. No assessment is needed.
+  An omitted attribute can have unknown presence when DTD defaults are
+  unread. An invalid numeral retains its lexical text and failure reason.
+- A nil `Source` or `Model` skips that check and leaves its report zero.
+  Non-nil pointers select profiles, context and dictionaries as in
+  `InspectXML` and `AssessModel`, including their empty-profile defaults.
+  Checks observe the chosen stream and model. Neither changes XML processing.
+  A check that cannot start still has `Requested` set.
+- Each check has its own finite budgets. A source observer that hits its
+  limit stops independently. Conversion, capture and a requested model
+  check can still finish. The original reports retain both outcomes.
+- Before reading input, `ReadXML` rejects a non-nil `Source.DTD`, a source
+  profile requiring DTD evidence with `GrammarOnly` (including the default
+  source profile), and `RequireValid` without a check.
+
+| Outcome | Acceptance | Result and error |
+| --- | --- | --- |
+| Neither check requested | `AcceptanceUnchecked` | No acceptance claim, even on failure |
+| Requested checks satisfied | `AcceptanceAccepted` | Candidate retained |
+| Completed violation | `AcceptanceRejected` | Candidate retained. `RequireValid` adds `ErrInvalidDocument` |
+| Requested check incomplete, even with another violation | `AcceptanceIncomplete` | Retain any candidate. `RequireValid` adds `ErrIncompleteAssessment` |
+| Invalid settings, malformed input, failed conversion, mandatory limit or cancellation | Incomplete if checks requested | No document. Keep available unbound evidence and return the cause |
+
+Operational errors apply in either policy. Inspect joined errors with
+`errors.Is` and `errors.As`, and check `Conversion.State` independently.
+With capture, rounding a valid decimal returns a `*ProjectionError` in both
+`Projection` and the error, even on acceptance. Only a complete source
+assessment whose sole failures are representability failures fully covered
+by complete exact evidence can qualify for that exception. The report stays
+unchanged. A rejected candidate retains its owner bindings.
+
+### ReadXML benchmarks
+
+Run the warm matrix with `go test -run '^$' -bench '^BenchmarkReadXML$' -benchmem -count=10 .`.
+For one cold sample per mode, build once and use a fresh process each time.
+
+```sh
+d=$(mktemp -d)
+go test -c -o "$d/read.test" .
+for op in Decode Preserve Assess Both; do
+  MUSICXML_BENCH_COLD=1 "$d/read.test" -test.run '^$' \
+    -test.bench "^BenchmarkReadXML$/^${op}$" -test.benchmem -test.benchtime=1x -test.count=1
+done
+```
 
 ## Documents
 

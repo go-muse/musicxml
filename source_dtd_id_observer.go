@@ -23,7 +23,7 @@ func (o *sourceFactObserver) publishSourceDTDIDDomain(r *sourceXMLTokenReader) e
 		o.sourceDTDIDs = false
 		return nil
 	}
-	if !ok || r == nil || !r.internalDTD || !r.captureDTDIDs || !r.seenRoot || r.account != o.account {
+	if !ok || r == nil || !r.internalDTD || !r.captureDTDIDs || !r.seenRoot || !o.ownsScanner(r) {
 		return &validation.ConfigurationError{Field: "source DTD IDs", Reason: "selected scanner and synchronous same-account ingress required"}
 	}
 	complete := validation.Evidence[bool]{State: validation.EvidenceUnknown, Reason: "source-dtd-id-declarations-unavailable"}

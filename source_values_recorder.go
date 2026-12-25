@@ -319,7 +319,9 @@ func sourceValuesGrow[T any](r *sourceValueRecorder, s []T) ([]T, error) {
 	size := int64(reflect.TypeFor[T]().Size())
 	capacity := max(2*cap(s), 16)
 	if err := r.charge(int64(capacity) * size); err != nil {
-		return nil, err
+		// Keep the admitted prefix and its parallel binding records aligned
+		// when growth is refused. The caller still finalizes partial evidence.
+		return s, err
 	}
 	next := make([]T, len(s), capacity)
 	copy(next, s)

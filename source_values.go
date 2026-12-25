@@ -24,20 +24,20 @@ const (
 	SourceValueTooLong validation.Code = "exact-value-too-long"
 )
 
-// ProjectionError is returned with the document by DecodeAssessed and
+// ProjectionError is returned with the document by ReadXML, DecodeAssessed and
 // DecodeMXLAssessed when SourceValues are requested and the returned
 // document's float64 fields hold rounded values: SourceValues.Values lists
-// each with Model ModelValueRounded and its exact Value, which only the
-// lenient mode may leave unknown for a numeral longer than
-// SourceValueMaxDigits digits. It matches
-// ErrInexactProjection, never ErrInvalidDocument: in the strict mode the
-// document was accepted, as DecodeResult.Accepted and
-// DecodeMXLResult.Accepted report. A caller that needs the model to equal
-// the source treats it as a rejection.
+// each with Model ModelValueRounded and its exact Value, which ReadXML or
+// lenient assessed loading may leave unknown for a numeral longer than
+// SourceValueMaxDigits digits. ProjectionError matches ErrInexactProjection.
+// ReadXML can join it with ErrInvalidDocument or another error. Check
+// XMLReadResult.Acceptance separately. Strict assessed loading only returns
+// it with an accepted document. A caller that needs the model to equal the
+// source treats it as a rejection.
 type ProjectionError struct {
-	// Rounded counts the values whose Model is ModelValueRounded, and in the
-	// lenient mode the ModelValueUnlinked ones of an invalid source that the
-	// model cannot hold unchanged: a later element merged into theirs.
+	// Rounded counts ModelValueRounded values. ReadXML and lenient assessed
+	// loading also count ModelValueUnlinked values that the model cannot
+	// hold unchanged when a later element merged into theirs.
 	Rounded int
 }
 
@@ -242,8 +242,8 @@ type SourceField struct {
 }
 
 // SourceValues holds the exact numeric values of one source document, read
-// by assessed loading from the same parse that builds the model, with their
-// places in the source and in the model. DecodeAssessed and
+// from the same parse that builds the model, with their
+// places in the source and in the model. ReadXML, DecodeAssessed and
 // DecodeMXLAssessed fill it on request.
 //
 // The caller owns it. Nothing changes it after the call returns, so it may

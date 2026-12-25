@@ -15,15 +15,22 @@ type sourceEntityDeclarationSink interface {
 	SourceEntityDeclarations(context.Context, validation.SourceEntityDeclarations) error
 }
 
+func (o *sourceFactObserver) ownsScanner(reader *sourceXMLTokenReader) bool {
+	if o.borrowedScanner != nil {
+		return reader == o.borrowedScanner
+	}
+	return reader.account == o.account
+}
+
 func (o *sourceFactObserver) publishSourceEntityDeclarations(reader *sourceXMLTokenReader) error {
 	sink, ok := o.sink.(sourceEntityDeclarationSink)
 	if !ok || reader == nil {
 		return &validation.ConfigurationError{Field: "source entity declarations", Reason: "selected scanner and declaration ingress required"}
 	}
-	if reader.account != o.account {
+	if !o.ownsScanner(reader) {
 		return &validation.ConfigurationError{Field: "source entity declarations", Reason: "scanner and observer must share the same account"}
 	}
-	return reader.exportEntityDeclarations(o.ctx, o.documentID, o.entry, sink)
+	return reader.exportEntityDeclarationsOn(o.ctx, o.documentID, o.entry, sink, o.account)
 }
 
 // exportEntityDeclarations projects only effective first general bindings. It
@@ -32,6 +39,16 @@ func (o *sourceFactObserver) publishSourceEntityDeclarations(reader *sourceXMLTo
 // the session's independently admitted copies overlap this temporary charge.
 // Neither scanner pointers nor resolver/reader callbacks enter the fact stream.
 func (r *sourceXMLTokenReader) exportEntityDeclarations(ctx context.Context, documentID, entry string, sink sourceEntityDeclarationSink) error {
+	var account *validation.Account
+	if r != nil {
+		account = r.account
+	}
+	return r.exportEntityDeclarationsOn(ctx, documentID, entry, sink, account)
+}
+
+// The DTD store remains charged to the scanner. The consumer pays for the
+// traversal, temporary snapshot and its own retained copies.
+func (r *sourceXMLTokenReader) exportEntityDeclarationsOn(ctx context.Context, documentID, entry string, sink sourceEntityDeclarationSink, account *validation.Account) error {
 	if ctx == nil {
 		return &validation.ConfigurationError{Field: "Context", Reason: "declaration export requires a nonnil context"}
 	}
@@ -76,7 +93,7 @@ func (r *sourceXMLTokenReader) exportEntityDeclarations(ctx context.Context, doc
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := r.account.Charge(validation.BudgetRuleSteps, 1); err != nil {
+		if err := account.Charge(validation.BudgetRuleSteps, 1); err != nil {
 			return err
 		}
 		if !sourceEffectiveGeneralDeclaration(d) {
@@ -98,14 +115,14 @@ func (r *sourceXMLTokenReader) exportEntityDeclarations(ctx context.Context, doc
 	if _, err := validationAllocationSize(temporary); err != nil {
 		return err
 	}
-	if err := r.account.Charge(validation.BudgetBufferedBytes, temporary); err != nil {
+	if err := account.Charge(validation.BudgetBufferedBytes, temporary); err != nil {
 		return err
 	}
-	defer r.account.Release(validation.BudgetBufferedBytes, temporary)
+	defer account.Release(validation.BudgetBufferedBytes, temporary)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := r.account.Charge(validation.BudgetRuleSteps, int64(len(documentID))+int64(len(entry))+1); err != nil {
+	if err := account.Charge(validation.BudgetRuleSteps, int64(len(documentID))+int64(len(entry))+1); err != nil {
 		return err
 	}
 	ownedID, ownedEntry := strings.Clone(documentID), strings.Clone(entry)
@@ -114,13 +131,13 @@ func (r *sourceXMLTokenReader) exportEntityDeclarations(ctx context.Context, doc
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := r.account.Charge(validation.BudgetRuleSteps, 1); err != nil {
+		if err := account.Charge(validation.BudgetRuleSteps, 1); err != nil {
 			return err
 		}
 		if !sourceEffectiveGeneralDeclaration(d) {
 			continue
 		}
-		if err := r.account.Charge(validation.BudgetRuleSteps, int64(len(d.Name))+1); err != nil {
+		if err := account.Charge(validation.BudgetRuleSteps, int64(len(d.Name))+1); err != nil {
 			return err
 		}
 		fact := validation.SourceEntityDeclaration{Name: strings.Clone(d.Name), Unparsed: d.Notation != "", Sequence: uint64(d.Origin.Sequence), Origin: validation.Evidence[validation.Location]{State: validation.EvidenceUnknown, Reason: "source-entity-declaration-origin-unavailable"}}

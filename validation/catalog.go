@@ -33,6 +33,7 @@ type CompiledCatalog struct {
 	profiles               map[ProfileID]Profile
 	plans                  map[string]Plan
 	orders                 map[ProfileID][]RuleKey
+	documentRules          map[ProfileID][]bool // indexed by the original order, including node rules
 	modelOrders            map[ProfileID][]RuleKey
 	phases                 map[ProfileID][]catalogPhase
 	supports               map[ProfileID]map[RuleKey]RuleSupport
@@ -89,14 +90,15 @@ func NewCatalog(rules []RuleDefinition, profiles []Profile, plans []PlanBinding)
 		return nil, err
 	}
 	c := &CompiledCatalog{
-		schemas:     make(map[ProfileID]map[Assembly]*CompiledSchema, len(profiles)),
-		rules:       make(map[RuleKey]RuleDefinition, len(rules)),
-		profiles:    make(map[ProfileID]Profile, len(profiles)),
-		plans:       make(map[string]Plan, len(plans)),
-		orders:      make(map[ProfileID][]RuleKey, len(profiles)),
-		modelOrders: make(map[ProfileID][]RuleKey, len(profiles)),
-		phases:      make(map[ProfileID][]catalogPhase, len(profiles)),
-		supports:    make(map[ProfileID]map[RuleKey]RuleSupport, len(profiles)),
+		schemas:       make(map[ProfileID]map[Assembly]*CompiledSchema, len(profiles)),
+		rules:         make(map[RuleKey]RuleDefinition, len(rules)),
+		profiles:      make(map[ProfileID]Profile, len(profiles)),
+		plans:         make(map[string]Plan, len(plans)),
+		orders:        make(map[ProfileID][]RuleKey, len(profiles)),
+		documentRules: make(map[ProfileID][]bool),
+		modelOrders:   make(map[ProfileID][]RuleKey, len(profiles)),
+		phases:        make(map[ProfileID][]catalogPhase, len(profiles)),
+		supports:      make(map[ProfileID]map[RuleKey]RuleSupport, len(profiles)),
 	}
 	internedSchemas := make(map[string]*CompiledSchema)
 	for _, binding := range plans {
@@ -280,7 +282,15 @@ func NewCatalog(rules []RuleDefinition, profiles []Profile, plans []PlanBinding)
 		// keys borrow immutable strings from the compiled rules. Source
 		// profiles have no model-representation preparation work.
 		modelCount := 0
-		for _, key := range keys {
+		var documents []bool
+		for i, key := range keys {
+			if c.rules[key].Scope == ScopeDocument {
+				if documents == nil {
+					documents = make([]bool, len(keys))
+					c.documentRules[owned.ID] = documents
+				}
+				documents[i] = true
+			}
 			if c.plans[c.rules[key].Predicate].kind == planModelRepresentation {
 				modelCount++
 			}

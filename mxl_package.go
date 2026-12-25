@@ -231,6 +231,10 @@ func openMXL(
 		return nil, err
 	}
 
+	return openMXLData(ctx, data, limits)
+}
+
+func openMXLData(ctx context.Context, data []byte, limits mxlLimits) (*openedMXL, error) {
 	archive, err := zip.NewReader(
 		bytes.NewReader(data),
 		int64(len(data)),

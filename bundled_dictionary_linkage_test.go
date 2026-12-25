@@ -33,6 +33,7 @@ func TestBundledDictionaryLinkage(t *testing.T) {
 	}
 
 	calls := map[string]bool{
+		`musicxml.ReadMXL(ctx, r, musicxml.MXLReadOptions{})`:                                                    true,
 		`musicxml.ReadXML(ctx, r, musicxml.XMLReadOptions{})`:                                                    true,
 		`musicxml.DecodeAssessed(ctx, r, musicxml.DecodeAssessmentOptions{})`:                                    true,
 		`musicxml.DecodeMXLAssessed(ctx, r, musicxml.DecodeMXLAssessmentOptions{})`:                              true,

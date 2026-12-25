@@ -24,18 +24,18 @@ const (
 	SourceValueTooLong validation.Code = "exact-value-too-long"
 )
 
-// ProjectionError is returned with the document by ReadXML, DecodeAssessed and
+// ProjectionError is returned with the document by ReadXML, ReadMXL, DecodeAssessed and
 // DecodeMXLAssessed when SourceValues are requested and the returned
 // document's float64 fields hold rounded values: SourceValues.Values lists
-// each with Model ModelValueRounded and its exact Value, which ReadXML or
+// each with Model ModelValueRounded and its exact Value, which ReadXML, ReadMXL or
 // lenient assessed loading may leave unknown for a numeral longer than
 // SourceValueMaxDigits digits. ProjectionError matches ErrInexactProjection.
-// ReadXML can join it with ErrInvalidDocument or another error. Check
-// XMLReadResult.Acceptance separately. Strict assessed loading only returns
+// ReadXML and ReadMXL can join it with ErrInvalidDocument or another error.
+// Check Acceptance separately. Strict assessed loading only returns
 // it with an accepted document. A caller that needs the model to equal the
 // source treats it as a rejection.
 type ProjectionError struct {
-	// Rounded counts ModelValueRounded values. ReadXML and lenient assessed
+	// Rounded counts ModelValueRounded values. ReadXML, ReadMXL and lenient assessed
 	// loading also count ModelValueUnlinked values that the model cannot
 	// hold unchanged when a later element merged into theirs.
 	Rounded int
@@ -243,7 +243,7 @@ type SourceField struct {
 
 // SourceValues holds the exact numeric values of one source document, read
 // from the same parse that builds the model, with their
-// places in the source and in the model. ReadXML, DecodeAssessed and
+// places in the source and in the model. ReadXML, ReadMXL, DecodeAssessed and
 // DecodeMXLAssessed fill it on request.
 //
 // The caller owns it. Nothing changes it after the call returns, so it may
@@ -255,8 +255,9 @@ type SourceValues struct {
 	Root string
 	// Entry is the archive path of the document in an MXL package, and
 	// RootFiles are the package's rootfile entries in container order:
-	// RootFiles[0] names this document, the one MXL loading selects. Both
-	// are empty for XML, and when the archive could not be opened.
+	// RootFiles[0] names the primary. Entry identifies this document, which
+	// can also be an additional selection of ReadMXL. Both are empty for
+	// standalone XML and when the archive could not be opened.
 	Entry     string
 	RootFiles []MXLRootFile
 	// Values lists every numeric value in document order: the attributes of

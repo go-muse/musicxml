@@ -166,6 +166,8 @@ func EncodeMXL(
 }
 
 type mxlLimits struct {
+	// ReadMXL applies the same bounded processing to metadata and scores.
+	containerXML  *sourceXMLConfig
 	archiveSize   int64
 	metadataSize  int64
 	documentSize  int64
@@ -340,8 +342,16 @@ func decodeMXLContainerContext(
 	data []byte,
 	limits mxlLimits,
 ) (container mxlContainer, err error) {
-	var source *xml.Decoder
-	if limits.infoset != nil {
+	var source xmlTokenSource
+	if limits.containerXML != nil {
+		stream, err := newXMLSource(bytes.NewReader(data), *limits.containerXML)
+		if err != nil {
+			return mxlContainer{}, err
+		}
+		defer stream.lexical.Close()
+		stream.countInput = true
+		source = stream
+	} else if limits.infoset != nil {
 		// The infoset reader observes ctx and the shared account. Their
 		// refusals are cancellation and resource limits, not a corrupt
 		// container, so they keep their own error class.

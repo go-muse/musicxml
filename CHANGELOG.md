@@ -7,8 +7,22 @@ and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-25
+
 ### Added
 
+- **Independent XML and MXL checks.** [`ReadXML`](API.md#reading-xml-with-independent-checks)
+  and [`ReadMXL`](API.md#reading-mxl-with-independent-checks) let callers
+  retain exact source values during decoding and independently choose
+  source validation, model validation, both or neither. With the same XML
+  settings, these choices preserve the decoded model. Results distinguish
+  conversion, projection loss and acceptance. Zero options use bounded
+  XML processing with DTD defaults and skip both checks.
+- **Selected MXL documents.** `ReadMXL` decodes the first rootfile and
+  any additional documents named in `MXLReadOptions.XMLResources`. Each
+  selected document has its own source locations and owner bindings. The
+  package keeps the original bytes of non-primary resources. One XML
+  budget covers the container and all selected documents.
 - **Exact source values.** `DecodeAssessmentOptions.SourceValues` and
   `DecodeMXLAssessmentOptions.SourceValues` return, in
   `DecodeResult.SourceValues` and `DecodeMXLResult.SourceValues`, every
@@ -1317,7 +1331,8 @@ The option types `DictionaryAssessmentOptions`,
 - The MXL fuzz target includes the realistic compressed corpus fixture and
   accepts inputs up to 64 KiB.
 
-[Unreleased]: https://github.com/go-muse/musicxml/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/go-muse/musicxml/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/go-muse/musicxml/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/go-muse/musicxml/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/go-muse/musicxml/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/go-muse/musicxml/compare/v0.1.0...v0.2.0
